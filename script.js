@@ -66,10 +66,39 @@ function createEmptyMatch() {
         config: {
             teamA:         'Team A',
             teamB:         'Team B',
-            goldenPoint:   true,
+            deuceMode:     'golden',  // 'advantage' | 'golden' | 'star'
             superTiebreak: true,
         }
     };
+}
+
+/**
+ * Deuce rules (FIP Rules of Padel 2026):
+ *  - advantage: win by two points, unlimited deuces
+ *  - golden:    at the first deuce, one deciding point wins the game
+ *  - star:      advantage for two deuces; at the third deuce one deciding point ("Star Point")
+ */
+const DEUCE_MODES = {
+    advantage: { label: 'Advantage',            decidingDeuce: Infinity },
+    golden:    { label: 'Golden Point',         decidingDeuce: 1 },
+    star:      { label: 'Star Point (FIP 2026)', decidingDeuce: 3 },
+};
+
+/** Deuce mode of a match config; older saved matches only had goldenPoint. */
+function getDeuceMode(cfg) {
+    if (cfg.deuceMode && DEUCE_MODES[cfg.deuceMode]) return cfg.deuceMode;
+    return cfg.goldenPoint === false ? 'advantage' : 'golden';
+}
+
+/** Which deuce the score is at (1, 2, 3, …), or 0 when not level at 40 or more. */
+function getDeuceNumber(pA, pB) {
+    return pA === pB && pA >= 3 ? pA - 2 : 0;
+}
+
+/** True when the next point decides the game (golden or star point). */
+function isDecidingPoint(s) {
+    const n = getDeuceNumber(s.pointsA, s.pointsB);
+    return n > 0 && n >= DEUCE_MODES[getDeuceMode(s.config)].decidingDeuce;
 }
 
 function cloneMatch(s) {
@@ -100,26 +129,26 @@ function scorePoint(team) {
     saveMatch();
 }
 
+/**
+ * Points are counted as plain numbers (0, 1, 2, 3 = 40, 4+ = advantage zone);
+ * getPointLabels() turns them into 15 / 30 / 40 / AD.
+ */
 function scoreRegularPoint(team) {
-    const s     = matchState;
-    const other = team === 'A' ? 'B' : 'A';
-    const myPts = team === 'A' ? s.pointsA : s.pointsB;
-    const thPts = other === 'A' ? s.pointsA : s.pointsB;
+    const s = matchState;
 
-    // Golden Point (No-Ad): At 40-40, next point wins the game
-    if (s.config.goldenPoint && myPts === 3 && thPts === 3) {
-        winGame(team);
-        return;
-    }
-
-    // Normal 40 winning point
-    if (myPts === 3 && thPts < 3) {
+    // Golden / Star Point: the point played at the deciding deuce wins the game
+    if (isDecidingPoint(s)) {
         winGame(team);
         return;
     }
 
     if (team === 'A') s.pointsA++;
     else s.pointsB++;
+
+    // Game won with at least 4 points and a 2-point lead (e.g. 40-15 → game, AD → game)
+    const hi = Math.max(s.pointsA, s.pointsB);
+    const lo = Math.min(s.pointsA, s.pointsB);
+    if (hi >= 4 && hi - lo >= 2) winGame(team);
 }
 
 function scoreTbPoint(team) {
@@ -258,10 +287,26 @@ function getPointLabels() {
     if (s.tiebreakMode) return { a: String(s.tbPointsA), b: String(s.tbPointsB) };
     const pA = s.pointsA;
     const pB = s.pointsB;
-    if (pA === 3 && pB === 3) {
-        return s.config.goldenPoint ? { a: 'GP', b: 'GP' } : { a: '40', b: '40' };
+    if (pA >= 3 && pB >= 3) {
+        if (pA === pB) {
+            if (!isDecidingPoint(s)) return { a: '40', b: '40' };
+            return getDeuceMode(s.config) === 'star' ? { a: '★', b: '★' } : { a: 'GP', b: 'GP' };
+        }
+        return pA > pB ? { a: 'AD', b: '40' } : { a: '40', b: 'AD' };
     }
     return { a: POINT_SEQ[pA] || '0', b: POINT_SEQ[pB] || '0' };
+}
+
+/** Badge for the current deuce situation, or '' when there is none. */
+function getDeuceBadge(s) {
+    const n = getDeuceNumber(s.pointsA, s.pointsB);
+    if (!n) return '';
+    if (isDecidingPoint(s)) {
+        return getDeuceMode(s.config) === 'star'
+            ? '<span class="badge badge-gold" title="Receiving pair chooses the side to receive from">⭐ Star Point</span>'
+            : '<span class="badge badge-gold">👑 Golden Point</span>';
+    }
+    return `<span class="badge badge-muted">Deuce${n > 1 ? ' ' + n : ''}</span>`;
 }
 
 
@@ -351,7 +396,7 @@ function startNewMatch(cfg = {}) {
     Object.assign(matchState.config, {
         teamA:         cfg.teamA         || 'Team A',
         teamB:         cfg.teamB         || 'Team B',
-        goldenPoint:   cfg.goldenPoint   !== false,
+        deuceMode:     DEUCE_MODES[cfg.deuceMode] ? cfg.deuceMode : 'golden',
         superTiebreak: cfg.superTiebreak !== false,
     });
     matchState.serverTeam = cfg.firstServer || 'A';
@@ -558,6 +603,40 @@ function incrRel(map, a, b) {
     map[b][a] = (map[b][a] || 0) + 1;
 }
 
+/* ── Fair Sit-out Rotation ───────────────────────────────── */
+/**
+ * Chooses who rests this round when not everyone fits on the courts:
+ * players who rested least so far go first, then players who did not rest
+ * last round; remaining ties are random.
+ * @returns {Set<string>} ids of the players who sit out
+ */
+function pickSitters(ids, sitCount, lastSat, k) {
+    if (k <= 0) return new Set();
+    const order = shuffle(ids).sort((a, b) =>
+        (sitCount[a] || 0) - (sitCount[b] || 0)
+        || (lastSat.has(a) ? 1 : 0) - (lastSat.has(b) ? 1 : 0)
+    );
+    return new Set(order.slice(0, k));
+}
+
+/** Sit-out counts from the main-draw rounds played before `round`. */
+function getSitHistory(round) {
+    const sitCount = {};
+    let lastSat    = new Set();
+    for (let r = 1; r < round; r++) {
+        const playing = new Set(getRoundMatches(r).flatMap(m => [...m.teamA, ...m.teamB]));
+        lastSat = new Set(T.players.filter(p => !playing.has(p.id)).map(p => p.id));
+        lastSat.forEach(id => { sitCount[id] = (sitCount[id] || 0) + 1; });
+    }
+    return { sitCount, lastSat };
+}
+
+/** Players resting in a main-draw round. */
+function getRestingPlayers(round) {
+    const playing = new Set(getRoundMatches(round).flatMap(m => [...m.teamA, ...m.teamB]));
+    return T.players.filter(p => !playing.has(p.id));
+}
+
 /* ── Americano Draw Generation ───────────────────────────── */
 function generateAmericanoDraw(players, courtsCount, roundsCount) {
     if (players.length < 4) throw new Error('Need at least 4 players');
@@ -565,9 +644,17 @@ function generateAmericanoDraw(players, courtsCount, roundsCount) {
     const partnerMap  = buildRelMap(players);
     const opponentMap = buildRelMap(players);
     const allRounds   = [];
+    const sitCount    = {};
+    let lastSat       = new Set();
 
     for (let r = 0; r < roundsCount; r++) {
-        const roundMatches = generateOneRound(players, matchesPerRound, partnerMap, opponentMap, r + 1);
+        const sitters = pickSitters(players.map(p => p.id), sitCount, lastSat,
+                                    players.length - matchesPerRound * 4);
+        sitters.forEach(id => { sitCount[id] = (sitCount[id] || 0) + 1; });
+        lastSat = sitters;
+
+        const active = players.filter(p => !sitters.has(p.id));
+        const roundMatches = generateOneRound(active, matchesPerRound, partnerMap, opponentMap, r + 1);
         roundMatches.forEach(m => {
             incrRel(partnerMap, m.teamA[0], m.teamA[1]);
             incrRel(partnerMap, m.teamB[0], m.teamB[1]);
@@ -641,10 +728,15 @@ function pairingPenalty(tA, tB, pMap, oMap) {
 
 /* ── Mexicano Draw Generation ────────────────────────────── */
 function generateMexicanoDraw(players, courtsCount, round, pMap) {
-    const sorted = [...players].sort((a, b) =>
+    const matchCount = Math.min(Math.floor(players.length / 4), courtsCount);
+
+    // Rest players fairly first, then group the rest by standing
+    const { sitCount, lastSat } = getSitHistory(round);
+    const sitters = pickSitters(players.map(p => p.id), sitCount, lastSat,
+                                players.length - matchCount * 4);
+    const sorted = shuffle(players.filter(p => !sitters.has(p.id))).sort((a, b) =>
         b.points !== a.points ? b.points - a.points : (b.wins - b.losses) - (a.wins - a.losses)
     );
-    const matchCount = Math.min(Math.floor(players.length / 4), courtsCount);
     const matches = [];
 
     for (let m = 0; m < matchCount; m++) {
@@ -703,6 +795,49 @@ function completePlateMatch(matchId, sA, sB) {
     saveTournament();
 }
 
+/**
+ * Rebuilds every player's points, W/D/L and +/- from the completed
+ * main-draw matches, so an edited score is reflected everywhere.
+ * Consolation (plate) matches do not count toward standings.
+ */
+function recomputeStandings() {
+    T.players.forEach(p => {
+        p.points = 0; p.pointDiff = 0; p.wins = 0; p.losses = 0; p.draws = 0;
+    });
+
+    const apply = (ids, pts, conceded, result) => ids.forEach(id => {
+        const p = T.players.find(x => x.id === id);
+        if (!p) return;
+        p.points    += pts;
+        p.pointDiff += pts - conceded;
+        if (result === 'W') p.wins++;
+        else if (result === 'L') p.losses++;
+        else p.draws++;
+    });
+
+    T.matches.filter(m => m.status === 'completed').forEach(m => {
+        const resA = m.winnerId === 'A' ? 'W' : m.winnerId === 'B' ? 'L' : 'D';
+        const resB = m.winnerId === 'B' ? 'W' : m.winnerId === 'A' ? 'L' : 'D';
+        apply(m.teamA, m.scoreA, m.scoreB, resA);
+        apply(m.teamB, m.scoreB, m.scoreA, resB);
+    });
+}
+
+/**
+ * Changes the score of a match that is already completed.
+ * Courts and rounds are untouched; standings are recalculated.
+ */
+function editResult(matchId, sA, sB) {
+    const m = findMatch(matchId);
+    if (!m || m.status !== 'completed') return;
+    m.scoreA   = sA;
+    m.scoreB   = sB;
+    m.winnerId = sA > sB ? 'A' : sB > sA ? 'B' : null;
+    m.editedAt = new Date().toISOString();
+    recomputeStandings();
+    saveTournament();
+}
+
 function recordResult(matchId, sA, sB) {
     const m = findMatch(matchId);
     if (!m) return;
@@ -718,21 +853,7 @@ function recordResult(matchId, sA, sB) {
     m.status      = 'completed';
     m.completedAt = new Date().toISOString();
 
-    // Update Player Standings ('W' | 'L' | 'D')
-    const updP = (id, pts, conceded, result) => {
-        const p = T.players.find(x => x.id === id);
-        if (!p) return;
-        p.points    = (p.points    || 0) + pts;
-        p.pointDiff = (p.pointDiff || 0) + (pts - conceded);
-        p.wins      = (p.wins      || 0) + (result === 'W' ? 1 : 0);
-        p.losses    = (p.losses    || 0) + (result === 'L' ? 1 : 0);
-        p.draws     = (p.draws     || 0) + (result === 'D' ? 1 : 0);
-    };
-
-    const resA = m.winnerId === 'A' ? 'W' : m.winnerId === 'B' ? 'L' : 'D';
-    const resB = m.winnerId === 'B' ? 'W' : m.winnerId === 'A' ? 'L' : 'D';
-    m.teamA.forEach(id => updP(id, m.scoreA, m.scoreB, resA));
-    m.teamB.forEach(id => updP(id, m.scoreB, m.scoreA, resB));
+    recomputeStandings();
 
     if (m.courtId) releaseCourt(m.courtId);
 
@@ -968,9 +1089,7 @@ function renderMatchPage() {
     let modeBadge = '';
     if (s.tiebreakMode === 'tiebreak')      modeBadge = '<span class="badge badge-warning">⚡ Tiebreak</span>';
     if (s.tiebreakMode === 'supertiebreak') modeBadge = '<span class="badge badge-danger">🔥 Super TB</span>';
-    if (!s.tiebreakMode && s.pointsA === 3 && s.pointsB === 3 && s.config.goldenPoint) {
-        modeBadge = '<span class="badge badge-gold">👑 Punto de Oro</span>';
-    }
+    if (!s.tiebreakMode) modeBadge = getDeuceBadge(s);
 
     const isFinished = s.status === 'finished';
 
@@ -1050,6 +1169,7 @@ function renderTournamentPage() {
     const standings  = getTournamentStandings();
     const hasDraws   = standings.some(p => p.draws > 0);
     const curMatches = getRoundMatches(T.currentRound);
+    const resting    = getRestingPlayers(T.currentRound);
     const ci         = getCourtsInfo();
 
     const completedMatches = [...T.matches, ...T.plateBracket]
@@ -1106,6 +1226,10 @@ function renderTournamentPage() {
 
         <!-- Current Round Matches -->
         <div class="section-title">Round ${T.currentRound} Matches</div>
+        ${resting.length ? `
+        <div class="card" style="margin-bottom:10px;padding:10px 12px;font-size:13px;">
+            😴 <strong>Resting:</strong> ${resting.map(p => esc(p.name)).join(', ')}
+        </div>` : ''}
         ${curMatches.map(m => {
             const court = m.courtId ? T.courts.find(c => c.id === m.courtId) : null;
             const courtDisplayName = m.courtName || (court ? court.name : '—');
@@ -1131,11 +1255,11 @@ function renderTournamentPage() {
                         ${m.winnerId === 'B' ? '🏆 ' : ''}${teamHtml(m.teamB)}
                     </div>
                 </div>
-                ${m.status !== 'completed' ? `
                 <div class="match-card-actions">
                     ${m.status === 'pending' ? `<button class="btn btn-outline btn-sm flex-1" onclick="assignCourt('${m.id}');renderTournamentPage();">🎾 Assign Court</button>` : ''}
                     ${m.status === 'in_progress' ? `<button class="btn btn-primary btn-sm flex-1" onclick="showRecordResult('${m.id}')">✅ Input Score</button>` : ''}
-                </div>` : ''}
+                    ${m.status === 'completed' ? `<button class="btn btn-ghost btn-sm flex-1" onclick="showRecordResult('${m.id}')">✏️ Edit Score</button>` : ''}
+                </div>
             </div>`;
         }).join('')}
 
@@ -1196,8 +1320,9 @@ function renderTournamentPage() {
                             ${m.scoreA} – ${m.scoreB}
                         </div>
                     </div>
-                    <div style="font-size:11px;color:var(--text-muted);margin-top:4px;">
-                        Winner: <strong class="text-success">${winnerName}</strong>
+                    <div class="flex flex-between" style="align-items:center;font-size:11px;color:var(--text-muted);margin-top:4px;">
+                        <span>Winner: <strong class="text-success">${winnerName}</strong>${m.editedAt ? ' · edited' : ''}</span>
+                        <button class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11px;" onclick="showRecordResult('${m.id}')">✏️ Edit</button>
                     </div>
                 </div>`;
             }).join('') : `
@@ -1350,14 +1475,16 @@ function showMatchSetup() {
                     <option value="B">Team B</option>
                 </select>
             </div>
+            <div class="form-group">
+                <label class="form-label">Deuce Rule (40-40)</label>
+                <select id="ms-deuce" class="select">
+                    <option value="golden" selected>👑 Golden Point</option>
+                    <option value="star">⭐ Star Point (FIP 2026)</option>
+                    <option value="advantage">Advantage</option>
+                </select>
+                <small class="text-muted" id="ms-deuce-help" style="margin-top:4px;"></small>
+            </div>
             <div class="card" style="display:flex;flex-direction:column;gap:12px;">
-                <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;">
-                    <input type="checkbox" id="ms-gp" checked style="margin-top:2px;flex-shrink:0;">
-                    <div>
-                        <div style="font-weight:700;">👑 Punto de Oro</div>
-                        <small class="text-muted">At 40-40, one point wins the game (no deuce)</small>
-                    </div>
-                </label>
                 <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;">
                     <input type="checkbox" id="ms-stb" checked style="margin-top:2px;flex-shrink:0;">
                     <div>
@@ -1369,13 +1496,25 @@ function showMatchSetup() {
         </div>
     `;
 
+    const deuceHelp = {
+        golden:    'At 40-40, one deciding point wins the game.',
+        star:      'Advantage is played at the 1st and 2nd deuce; at the 3rd deuce one deciding point (Star Point) wins the game.',
+        advantage: 'Classic deuce: a pair must win two points in a row.',
+    };
+    const deuceSelect = document.getElementById('ms-deuce');
+    const showDeuceHelp = () => {
+        document.getElementById('ms-deuce-help').textContent = deuceHelp[deuceSelect.value];
+    };
+    deuceSelect.addEventListener('change', showDeuceHelp);
+    showDeuceHelp();
+
     document.getElementById('wiz-next').onclick = () => {
         overlay.classList.remove('visible');
         startNewMatch({
             teamA:         document.getElementById('ms-teamA').value.trim() || 'Team A',
             teamB:         document.getElementById('ms-teamB').value.trim() || 'Team B',
             firstServer:   document.getElementById('ms-server').value,
-            goldenPoint:   document.getElementById('ms-gp').checked,
+            deuceMode:     document.getElementById('ms-deuce').value,
             superTiebreak: document.getElementById('ms-stb').checked,
         });
     };
@@ -1468,14 +1607,23 @@ function showRecordResult(matchId) {
     const target = T.config.pointsPerMatch;
     const overlay = document.getElementById('wizard-overlay');
 
-    document.getElementById('wiz-title').textContent  = 'Enter Match Score';
+    const isEdit = m.status === 'completed';
+    document.getElementById('wiz-title').textContent  = isEdit ? 'Edit Match Score' : 'Enter Match Score';
     document.getElementById('wiz-step').textContent   = `${getTeamLabel(m.teamA)} vs ${getTeamLabel(m.teamB)}`;
     document.getElementById('wiz-back').style.display = 'none';
-    document.getElementById('wiz-next').textContent   = '✅ Save Result';
+    document.getElementById('wiz-next').textContent   = isEdit ? '✅ Save Changes' : '✅ Save Result';
 
     const courtObj = m.courtId ? T.courts.find(c => c.id === m.courtId) : null;
-    const defaultA = Math.ceil(target / 2);
-    const defaultB = target - defaultA;
+    const defaultA = isEdit ? m.scoreA : Math.ceil(target / 2);
+    const defaultB = isEdit ? m.scoreB : target - defaultA;
+
+    // Draws already made from this result stay as they are
+    const laterDrawNote = !isEdit ? '' :
+        (m.phase === 'mexicano' && m.round < T.currentRound)
+            ? 'Standings update now; pairings already made for later rounds stay the same.'
+        : (m.phase !== 'plate' && m.round === 1 && T.plateBracket.length)
+            ? 'Standings update now; the consolation bracket already made stays the same.'
+        : '';
 
     document.getElementById('wizard-body').innerHTML = `
         <div style="text-align:center;margin-bottom:16px;">
@@ -1519,6 +1667,10 @@ function showRecordResult(matchId) {
         <div style="text-align:center;margin-top:12px;font-size:12px;color:var(--text-muted);">
             💡 Total points will automatically balance to <strong>${target}</strong>
         </div>
+        ${laterDrawNote ? `
+        <div class="card" style="margin-top:12px;padding:10px 12px;font-size:12px;color:var(--text-muted);">
+            ℹ️ ${laterDrawNote}
+        </div>` : ''}
     `;
 
     const inputA = document.getElementById('sc-A');
@@ -1576,6 +1728,13 @@ function showRecordResult(matchId) {
         const sA = parseInt(inputA.value, 10) || 0;
         const sB = parseInt(inputB.value, 10) || 0;
         overlay.classList.remove('visible');
+
+        if (isEdit) {
+            editResult(matchId, sA, sB);
+            showToast('✏️ Score updated');
+            renderTournamentPage();
+            return;
+        }
 
         // Toast first, so round/tournament messages from saving can replace it
         showToast('✅ Score saved!');
