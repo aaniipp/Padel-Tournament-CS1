@@ -76,6 +76,13 @@ function cloneMatch(s) {
     return JSON.parse(JSON.stringify(s));
 }
 
+/** Escapes user text (player, team, tournament names) for innerHTML templates. */
+function esc(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[c]));
+}
+
 /**
  * Score point for Team A or Team B.
  */
@@ -138,6 +145,7 @@ function scoreTbPoint(team) {
 
 function winGame(team) {
     const s = matchState;
+    const wasTiebreak = s.tiebreakMode;
     s.pointsA = 0;
     s.pointsB = 0;
 
@@ -146,8 +154,12 @@ function winGame(team) {
 
     s.totalGamesPlayed++;
     rotateService();
-    checkChangeEnds(s.totalGamesPlayed);
-    checkSetWin();
+
+    // A (super) tiebreak game always decides the set (e.g. 7-6)
+    if (wasTiebreak) winSet(team);
+    else checkSetWin();
+
+    if (s.status === 'active') checkChangeEnds(s.totalGamesPlayed);
 }
 
 function checkSetWin() {
@@ -157,8 +169,7 @@ function checkSetWin() {
 
     // 6-6 Triggers Tiebreak
     if (gA === TIEBREAK_GAMES && gB === TIEBREAK_GAMES) {
-        const setNum = s.setsA + s.setsB + 1;
-        enterTiebreak(setNum === 3 && s.config.superTiebreak ? 'supertiebreak' : 'tiebreak');
+        enterTiebreak('tiebreak');
         return;
     }
 
@@ -171,7 +182,17 @@ function checkSetWin() {
 
 function winSet(team) {
     const s = matchState;
-    s.setHistory.push({ a: s.gamesA, b: s.gamesB });
+    const entry = { a: s.gamesA, b: s.gamesB };
+    if (s.tiebreakMode === 'tiebreak') {
+        entry.tbA = s.tbPointsA;
+        entry.tbB = s.tbPointsB;
+    } else if (s.tiebreakMode === 'supertiebreak') {
+        // Super tiebreak replaces the deciding set: record its points, e.g. [10-8]
+        entry.a   = s.tbPointsA;
+        entry.b   = s.tbPointsB;
+        entry.stb = true;
+    }
+    s.setHistory.push(entry);
     s.tiebreakMode = false;
     s.tbPointsA    = 0;
     s.tbPointsB    = 0;
@@ -184,18 +205,32 @@ function winSet(team) {
 
     if (s.setsA >= SETS_TO_WIN || s.setsB >= SETS_TO_WIN) {
         finishMatch(team);
+        return;
+    }
+
+    // At one set all, the deciding set is played as a super tiebreak
+    if (s.config.superTiebreak && s.setsA === 1 && s.setsB === 1) {
+        enterTiebreak('supertiebreak');
     }
 }
 
 function finishMatch(team) {
     matchState.status = 'finished';
     matchState.winner = team;
+    appendMatchLog();
     saveMatch();
     showConfetti();
     haptic([80, 40, 80, 40, 80]);
     const name = team === 'A' ? matchState.config.teamA : matchState.config.teamB;
     showToast(`🏆 ${name} Wins!`, 'success', 3000);
     renderMatchPage();
+}
+
+/** Formats one set for display: 6–4, 7–6(5), [10–8] */
+function formatSet(h) {
+    if (h.stb) return `[${h.a}–${h.b}]`;
+    if (h.tbA !== undefined) return `${h.a}–${h.b}(${Math.min(h.tbA, h.tbB)})`;
+    return `${h.a}–${h.b}`;
 }
 
 function enterTiebreak(mode) {
@@ -288,13 +323,14 @@ function getMatchLog() {
 
 function appendMatchLog() {
     const s = matchState;
-    if (s.status !== 'finished') return;
+    if (s.status !== 'finished' || s.logged) return;   // save each match only once
+    s.logged = true;
     const log = getMatchLog();
     log.unshift({
         id:         `m_${Date.now()}`,
         teamA:      s.config.teamA,
         teamB:      s.config.teamB,
-        winner:     s.winner === 'A' ? s.config.teamA : s.config.teamB,
+        winner:     s.winner === 'A' ? s.config.teamA : s.winner === 'B' ? s.config.teamB : null,
         setsA:      s.setsA,
         setsB:      s.setsB,
         setHistory: s.setHistory,
@@ -406,6 +442,11 @@ function getTeamLabel(ids) {
     return ids.map(id => getPlayerName(id)).join(' & ');
 }
 
+/** Team label, escaped for use inside innerHTML templates. */
+function teamHtml(ids) {
+    return esc(getTeamLabel(ids));
+}
+
 function initCourts(count) {
     T.courts = Array.from({ length: count }, (_, i) => ({
         id:          `court_${i+1}`,
@@ -416,10 +457,10 @@ function initCourts(count) {
     }));
 }
 
-function assignCourt(matchId) {
+function assignCourt(matchId, silent = false) {
     const court = T.courts.find(c => c.status === 'available');
     if (!court) {
-        showToast('⚠️ No courts available!', 'warning');
+        if (!silent) showToast('⚠️ No courts available!', 'warning');
         return null;
     }
     court.status  = 'in_use';
@@ -445,11 +486,15 @@ function releaseCourt(courtId) {
     saveTournament();
 }
 
-function autoAssignCourts(matches) {
-    for (const m of matches) {
-        if (m.status === 'pending') {
-            if (!assignCourt(m.id)) break;
-        }
+/**
+ * Puts waiting matches on free courts: current-round matches first,
+ * then consolation (plate) matches.
+ */
+function fillFreeCourts() {
+    const waiting = [...getRoundMatches(T.currentRound), ...T.plateBracket]
+        .filter(m => m.status === 'pending');
+    for (const m of waiting) {
+        if (!assignCourt(m.id, true)) break;
     }
 }
 
@@ -653,6 +698,8 @@ function completePlateMatch(matchId, sA, sB) {
     m.status      = 'completed';
     m.completedAt = new Date().toISOString();
     if (m.courtId) releaseCourt(m.courtId);
+    fillFreeCourts();
+    checkTournamentFinished();
     saveTournament();
 }
 
@@ -665,39 +712,42 @@ function recordResult(matchId, sA, sB) {
         if (c) m.courtName = c.name;
     }
 
-    const total = T.config.pointsPerMatch;
     m.scoreA      = sA;
-    m.scoreB      = Math.max(sB, total - sA);
+    m.scoreB      = sB;
     m.winnerId    = m.scoreA > m.scoreB ? 'A' : m.scoreB > m.scoreA ? 'B' : null;
     m.status      = 'completed';
     m.completedAt = new Date().toISOString();
 
-    // Update Player Standings
-    const updP = (id, pts, conceded, won) => {
+    // Update Player Standings ('W' | 'L' | 'D')
+    const updP = (id, pts, conceded, result) => {
         const p = T.players.find(x => x.id === id);
         if (!p) return;
         p.points    = (p.points    || 0) + pts;
         p.pointDiff = (p.pointDiff || 0) + (pts - conceded);
-        p.wins      = (p.wins      || 0) + (won ? 1 : 0);
-        p.losses    = (p.losses    || 0) + (won ? 0 : 1);
+        p.wins      = (p.wins      || 0) + (result === 'W' ? 1 : 0);
+        p.losses    = (p.losses    || 0) + (result === 'L' ? 1 : 0);
+        p.draws     = (p.draws     || 0) + (result === 'D' ? 1 : 0);
     };
 
-    const winA = m.scoreA > m.scoreB;
-    m.teamA.forEach(id => updP(id, m.scoreA, m.scoreB, winA));
-    m.teamB.forEach(id => updP(id, m.scoreB, m.scoreA, !winA));
+    const resA = m.winnerId === 'A' ? 'W' : m.winnerId === 'B' ? 'L' : 'D';
+    const resB = m.winnerId === 'B' ? 'W' : m.winnerId === 'A' ? 'L' : 'D';
+    m.teamA.forEach(id => updP(id, m.scoreA, m.scoreB, resA));
+    m.teamB.forEach(id => updP(id, m.scoreB, m.scoreA, resB));
 
     if (m.courtId) releaseCourt(m.courtId);
 
     const allDone = getRoundMatches(m.round).every(x => x.status === 'completed');
     if (allDone) onRoundComplete(m.round);
+    else fillFreeCourts();
 
     saveTournament();
 }
 
 function onRoundComplete(round) {
-    if (round === 1 && T.config.plateBracket) {
-        generatePlateBracket(getRoundMatches(1));
-        showToast('🏅 Consolation Bracket open!', 'success');
+    if (round === 1 && T.config.plateBracket && !T.plateBracket.length) {
+        if (generatePlateBracket(getRoundMatches(1)).length) {
+            showToast('🏅 Consolation Bracket open!', 'success');
+        }
     }
 
     const next = round + 1;
@@ -712,18 +762,32 @@ function onRoundComplete(round) {
             });
             const nextMatches = generateMexicanoDraw(T.players, T.config.courtsCount, next, pMap);
             nextMatches.forEach(m => T.matches.push(m));
-            autoAssignCourts(nextMatches);
-        } else {
-            autoAssignCourts(getRoundMatches(next));
         }
         showToast(`🎾 Round ${next} starts!`, 'success');
-    } else {
+    }
+
+    fillFreeCourts();
+    checkTournamentFinished();
+    saveTournament();
+    renderTournamentPage();
+}
+
+/**
+ * Ends the tournament once the last round and every consolation match are done.
+ */
+function checkTournamentFinished() {
+    if (T.status !== 'active') return;
+    const mainDone = T.currentRound >= T.totalRounds
+        && getRoundMatches(T.currentRound).every(m => m.status === 'completed');
+    if (!mainDone) return;
+
+    if (T.plateBracket.every(m => m.status === 'completed')) {
         T.status = 'finished';
         showToast('🏆 Tournament complete!', 'success', 3000);
         showConfetti();
+    } else {
+        showToast('⏳ Waiting for consolation matches', 'warning', 2500);
     }
-    saveTournament();
-    renderTournamentPage();
 }
 
 function getTournamentStandings() {
@@ -768,7 +832,7 @@ function createAndStartTournament(cfg) {
         T.matches    = generateMexicanoDraw(T.players, T.config.courtsCount, 1, pMap);
     }
 
-    autoAssignCourts(getRoundMatches(1));
+    fillFreeCourts();
     saveTournament();
     showToast(`🎾 ${T.name} started!`, 'success');
     navigateTo('standings');
@@ -820,7 +884,7 @@ function renderHomePage() {
             </button>
             ${hasTournament ? `
             <button class="btn btn-warning btn-lg btn-block" onclick="navigateTo('standings')">
-                📊 Continue: ${T.name} · Round ${T.currentRound}/${T.totalRounds}
+                📊 Continue: ${esc(T.name)} · Round ${T.currentRound}/${T.totalRounds}
             </button>` : ''}
             <button class="btn btn-outline btn-lg btn-block" onclick="showTournamentSetup()">
                 🏆 New Tournament
@@ -830,20 +894,46 @@ function renderHomePage() {
         ${log.length ? `
         <div style="margin-top:28px;">
             <div class="section-title">Recent Matches</div>
-            ${log.slice(0, 3).map(m => `
-            <div class="card" style="margin-bottom:8px;">
-                <div class="flex flex-between" style="align-items:center;">
-                    <div style="font-size:14px;font-weight:600;">${m.teamA} vs ${m.teamB}</div>
-                    <span class="badge badge-accent">🏆 ${m.winner}</span>
-                </div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">
-                    ${m.setHistory.map(s => `${s.a}–${s.b}`).join(', ')} &bull;
-                    ${new Date(m.date).toLocaleDateString('en-GB')}
-                </div>
-            </div>`).join('')}
-            ${log.length > 3 ? `<button class="btn btn-ghost btn-sm btn-block" onclick="navigateTo('match')">See all →</button>` : ''}
+            ${renderLogCards(homeShowAllLog ? log : log.slice(0, 3))}
+            ${log.length > 3 ? `
+            <button class="btn btn-ghost btn-sm btn-block" onclick="homeShowAllLog = !homeShowAllLog; renderHomePage();">
+                ${homeShowAllLog ? 'Show less ↑' : `See all (${log.length}) →`}
+            </button>` : ''}
         </div>` : ''}
     `;
+}
+
+let homeShowAllLog = false;
+
+/** Cards for saved quick-match results (Home and Match pages). */
+function renderLogCards(log) {
+    return log.map(m => `
+        <div class="card" style="margin-bottom:8px;">
+            <div class="flex flex-between" style="align-items:center;">
+                <div style="font-size:14px;font-weight:600;">${esc(m.teamA)} vs ${esc(m.teamB)}</div>
+                ${m.winner
+                    ? `<span class="badge badge-accent">🏆 ${esc(m.winner)}</span>`
+                    : `<span class="badge badge-muted">No winner</span>`}
+            </div>
+            <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">
+                ${(m.setHistory || []).map(formatSet).join(', ') || '—'} &bull;
+                ${new Date(m.date).toLocaleDateString('en-GB')}
+            </div>
+        </div>`).join('');
+}
+
+/** Full match history with a clear button, shown on the Match page. */
+function renderMatchHistorySection() {
+    const log = getMatchLog();
+    if (!log.length) return '';
+    return `
+        <div style="margin-top:24px;">
+            <div class="section-title">Match History</div>
+            ${renderLogCards(log)}
+            <button class="btn btn-ghost btn-sm btn-block" style="margin-top:8px;" onclick="confirmClearLog()">
+                🗑 Clear History
+            </button>
+        </div>`;
 }
 
 /* ── 8.2 MATCH PAGE ──────────────────────────────────────── */
@@ -860,37 +950,20 @@ function renderMatchPage() {
                 <div class="empty-state-title">No Active Match</div>
                 <div class="empty-state-text">Start a quick match to begin scoring.</div>
                 <button class="btn btn-primary btn-lg" onclick="showMatchSetup()">+ New Match</button>
-            </div>`;
-
-        const log = getMatchLog();
-        if (log.length) {
-            el.innerHTML += `
-            <div style="margin-top:24px;">
-                <div class="section-title">Match History</div>
-                ${log.map(m => `
-                <div class="card" style="margin-bottom:8px;">
-                    <div class="flex flex-between" style="align-items:center;">
-                        <div style="font-size:14px;font-weight:600;">${m.teamA} vs ${m.teamB}</div>
-                        <span class="badge badge-accent">🏆 ${m.winner}</span>
-                    </div>
-                    <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">
-                        ${m.setHistory.map(x => `${x.a}–${x.b}`).join(' ')} &bull;
-                        ${new Date(m.date).toLocaleDateString('en-GB')}
-                    </div>
-                </div>`).join('')}
-                <button class="btn btn-ghost btn-sm btn-block" style="margin-top:8px;" onclick="confirmClearLog()">
-                    🗑 Clear History
-                </button>
-            </div>`;
-        }
+            </div>
+            ${renderMatchHistorySection()}`;
         return;
     }
 
     const { a: labelA, b: labelB } = getPointLabels();
-    const svcA = s.serverTeam === 'A' ? ' 🎾' : '';
-    const svcB = s.serverTeam === 'B' ? ' 🎾' : '';
+    const svcA = s.serverTeam === 'A' && s.status === 'active' ? ' 🎾' : '';
+    const svcB = s.serverTeam === 'B' && s.status === 'active' ? ' 🎾' : '';
+    // During a super tiebreak there are no games: only the points column counts
+    const gamesA = s.tiebreakMode === 'supertiebreak' ? '–' : s.gamesA;
+    const gamesB = s.tiebreakMode === 'supertiebreak' ? '–' : s.gamesB;
+    const winnerName = s.winner === 'A' ? s.config.teamA : s.winner === 'B' ? s.config.teamB : null;
 
-    const setHist = s.setHistory.map(h => `<span class="set-badge">${h.a}–${h.b}</span>`).join('');
+    const setHist = s.setHistory.map(h => `<span class="set-badge">${formatSet(h)}</span>`).join('');
 
     let modeBadge = '';
     if (s.tiebreakMode === 'tiebreak')      modeBadge = '<span class="badge badge-warning">⚡ Tiebreak</span>';
@@ -907,9 +980,9 @@ function renderMatchPage() {
         <div class="scoreboard">
             <!-- Team A -->
             <div class="team-panel ${s.winner === 'A' ? 'winner' : ''}">
-                <div class="team-name">${s.config.teamA}${svcA}</div>
+                <div class="team-name">${esc(s.config.teamA)}${svcA}</div>
                 <div class="score-sets">${s.setsA}</div>
-                <div class="score-games">${s.tiebreakMode ? s.tbPointsA : s.gamesA}</div>
+                <div class="score-games">${gamesA}</div>
                 <div class="score-points">${labelA}</div>
                 ${!isFinished ? `
                 <div class="score-controls">
@@ -927,9 +1000,9 @@ function renderMatchPage() {
 
             <!-- Team B -->
             <div class="team-panel ${s.winner === 'B' ? 'winner' : ''}">
-                <div class="team-name">${s.config.teamB}${svcB}</div>
+                <div class="team-name">${esc(s.config.teamB)}${svcB}</div>
                 <div class="score-sets">${s.setsB}</div>
-                <div class="score-games">${s.tiebreakMode ? s.tbPointsB : s.gamesB}</div>
+                <div class="score-games">${gamesB}</div>
                 <div class="score-points">${labelB}</div>
                 ${!isFinished ? `
                 <div class="score-controls">
@@ -941,7 +1014,7 @@ function renderMatchPage() {
 
         ${isFinished ? `
         <div class="winner-banner">
-            🏆 ${s.winner === 'A' ? s.config.teamA : s.config.teamB} Wins!
+            ${winnerName ? `🏆 ${esc(winnerName)} Wins!` : 'Match ended — no winner'}
         </div>` : ''}
 
         <div class="match-actions">
@@ -949,12 +1022,12 @@ function renderMatchPage() {
             <button class="btn btn-outline" onclick="undo()" ${canUndo() ? '' : 'disabled'}>↩ Undo</button>
             <button class="btn btn-danger" onclick="confirmFinishMatch()">✅ Finish</button>
             ` : `
-            <button class="btn btn-primary btn-block" onclick="appendMatchLog(); renderMatchPage(); showToast('Saved ✓');">
-                💾 Save Result
-            </button>
-            <button class="btn btn-outline btn-block" onclick="showMatchSetup()">+ New Match</button>
+            <button class="btn btn-primary btn-block" onclick="showMatchSetup()">+ New Match</button>
             `}
         </div>
+        ${isFinished ? `
+        <div style="text-align:center;font-size:12px;color:var(--text-muted);margin-top:8px;">✓ Saved to match history</div>
+        ${renderMatchHistorySection()}` : ''}
     `;
 }
 
@@ -975,6 +1048,7 @@ function renderTournamentPage() {
     }
 
     const standings  = getTournamentStandings();
+    const hasDraws   = standings.some(p => p.draws > 0);
     const curMatches = getRoundMatches(T.currentRound);
     const ci         = getCourtsInfo();
 
@@ -987,7 +1061,7 @@ function renderTournamentPage() {
         <div class="card" style="margin-bottom:16px;">
             <div class="flex flex-between" style="align-items:flex-start;">
                 <div>
-                    <div style="font-size:18px;font-weight:800;">${T.name}</div>
+                    <div style="font-size:18px;font-weight:800;">${esc(T.name)}</div>
                     <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
                         <span class="badge badge-accent">${T.format.toUpperCase()}</span>
                         <span class="badge badge-muted">Round ${T.currentRound}/${T.totalRounds}</span>
@@ -1010,15 +1084,16 @@ function renderTournamentPage() {
                 <thead><tr>
                     <th>#</th>
                     <th style="text-align:left;">Player</th>
-                    <th>W</th><th>L</th>
+                    <th>W</th>${hasDraws ? '<th>D</th>' : ''}<th>L</th>
                     <th>Pts</th><th>+/-</th>
                 </tr></thead>
                 <tbody>
                 ${standings.map((p, i) => `
                     <tr>
                         <td>${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1}</td>
-                        <td style="text-align:left;font-weight:600;">${p.name}</td>
+                        <td style="text-align:left;font-weight:600;">${esc(p.name)}</td>
                         <td class="text-success">${p.wins || 0}</td>
+                        ${hasDraws ? `<td class="text-muted">${p.draws || 0}</td>` : ''}
                         <td class="text-muted">${p.losses || 0}</td>
                         <td><strong style="color:var(--accent)">${p.points || 0}</strong></td>
                         <td class="${(p.pointDiff || 0) >= 0 ? 'text-success' : 'text-danger'}">
@@ -1047,13 +1122,13 @@ function renderTournamentPage() {
                 </div>
                 <div class="match-card-teams">
                     <div class="match-card-team ${m.winnerId === 'A' ? 'text-accent font-bold' : ''}">
-                        ${getTeamLabel(m.teamA)} ${m.winnerId === 'A' ? '🏆' : ''}
+                        ${teamHtml(m.teamA)} ${m.winnerId === 'A' ? '🏆' : ''}
                     </div>
                     <div class="match-card-score">
                         ${m.status === 'completed' ? `${m.scoreA}–${m.scoreB}` : 'vs'}
                     </div>
                     <div class="match-card-team right ${m.winnerId === 'B' ? 'text-accent font-bold' : ''}">
-                        ${m.winnerId === 'B' ? '🏆 ' : ''}${getTeamLabel(m.teamB)}
+                        ${m.winnerId === 'B' ? '🏆 ' : ''}${teamHtml(m.teamB)}
                     </div>
                 </div>
                 ${m.status !== 'completed' ? `
@@ -1078,16 +1153,17 @@ function renderTournamentPage() {
                     </div>
                     <div class="match-card-teams">
                         <div class="match-card-team ${m.winnerId === 'A' ? 'text-accent font-bold' : ''}">
-                            ${getTeamLabel(m.teamA)} ${m.winnerId === 'A' ? '🏆' : ''}
+                            ${teamHtml(m.teamA)} ${m.winnerId === 'A' ? '🏆' : ''}
                         </div>
                         <div class="match-card-score">${m.status === 'completed' ? `${m.scoreA}–${m.scoreB}` : 'vs'}</div>
                         <div class="match-card-team right ${m.winnerId === 'B' ? 'text-accent font-bold' : ''}">
-                            ${m.winnerId === 'B' ? '🏆 ' : ''}${getTeamLabel(m.teamB)}
+                            ${m.winnerId === 'B' ? '🏆 ' : ''}${teamHtml(m.teamB)}
                         </div>
                     </div>
-                    ${m.status === 'in_progress' ? `
+                    ${m.status !== 'completed' ? `
                     <div class="match-card-actions">
-                        <button class="btn btn-primary btn-sm flex-1" onclick="showRecordResult('${m.id}')">✅ Input Score</button>
+                        ${m.status === 'pending' ? `<button class="btn btn-outline btn-sm flex-1" onclick="assignCourt('${m.id}');renderTournamentPage();">🎾 Assign Court</button>` : ''}
+                        ${m.status === 'in_progress' ? `<button class="btn btn-primary btn-sm flex-1" onclick="showRecordResult('${m.id}')">✅ Input Score</button>` : ''}
                     </div>` : ''}
                 </div>`;
             }).join('')}
@@ -1097,7 +1173,7 @@ function renderTournamentPage() {
         <div style="margin-top:24px;">
             <div class="section-title">📜 Tournament Match History (${completedMatches.length})</div>
             ${completedMatches.length ? completedMatches.map(m => {
-                const winnerName = m.winnerId === 'A' ? getTeamLabel(m.teamA) : (m.winnerId === 'B' ? getTeamLabel(m.teamB) : 'Draw');
+                const winnerName = m.winnerId === 'A' ? teamHtml(m.teamA) : (m.winnerId === 'B' ? teamHtml(m.teamB) : 'Draw');
                 const courtTag = m.courtName ? `📍 ${m.courtName}` : '📍 Court';
                 const timeTag = m.completedAt ? new Date(m.completedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
                 return `
@@ -1112,9 +1188,9 @@ function renderTournamentPage() {
                     </div>
                     <div class="flex flex-between" style="align-items:center;">
                         <div style="font-size:14px;font-weight:600;flex:1;">
-                            <span class="${m.winnerId === 'A' ? 'text-accent font-bold' : ''}">${getTeamLabel(m.teamA)}</span>
+                            <span class="${m.winnerId === 'A' ? 'text-accent font-bold' : ''}">${teamHtml(m.teamA)}</span>
                             <span style="color:var(--text-muted);margin:0 4px;">vs</span>
-                            <span class="${m.winnerId === 'B' ? 'text-accent font-bold' : ''}">${getTeamLabel(m.teamB)}</span>
+                            <span class="${m.winnerId === 'B' ? 'text-accent font-bold' : ''}">${teamHtml(m.teamB)}</span>
                         </div>
                         <div style="font-size:16px;font-weight:800;color:var(--accent);margin-left:8px;">
                             ${m.scoreA} – ${m.scoreB}
@@ -1178,15 +1254,15 @@ function renderSetupPage() {
         <div id="players-list">
             ${players.length ? players.map(p => `
             <div class="player-item">
-                <div class="avatar">${p.name.charAt(0).toUpperCase()}</div>
+                <div class="avatar">${esc(p.name.charAt(0).toUpperCase())}</div>
                 <div class="player-item-info">
-                    <div class="player-item-name">${p.name}</div>
+                    <div class="player-item-name">${esc(p.name)}</div>
                 </div>
                 <div class="player-item-actions">
                     <button class="btn btn-icon btn-ghost"
-                        onclick="promptEditPlayer('${p.id}','${p.name.replace(/'/g, "\\'")}')">✏️</button>
+                        onclick="promptEditPlayer('${p.id}')">✏️</button>
                     <button class="btn btn-icon btn-ghost"
-                        onclick="confirmDeletePlayer('${p.id}','${p.name.replace(/'/g, "\\'")}')">🗑</button>
+                        onclick="confirmDeletePlayer('${p.id}')">🗑</button>
                 </div>
             </div>`).join('') :
             `<div class="empty-state" style="padding:32px 0;">
@@ -1361,7 +1437,7 @@ function showTournamentSetup() {
                 </div>
                 ${players.length < 4
                     ? `<span class="badge badge-warning">Need at least 4 — add in Players tab</span>`
-                    : `<div style="font-size:12px;color:var(--text-muted);line-height:1.7;">${players.map(p => p.name).join(' · ')}</div>`
+                    : `<div style="font-size:12px;color:var(--text-muted);line-height:1.7;">${players.map(p => esc(p.name)).join(' · ')}</div>`
                 }
             </div>
         </div>
@@ -1404,9 +1480,9 @@ function showRecordResult(matchId) {
     document.getElementById('wizard-body').innerHTML = `
         <div style="text-align:center;margin-bottom:16px;">
             ${courtObj ? `<span class="badge badge-accent" style="margin-bottom:6px;">📍 ${courtObj.name}</span>` : ''}
-            <div style="font-size:15px;font-weight:700;margin-top:4px;">${getTeamLabel(m.teamA)}</div>
+            <div style="font-size:15px;font-weight:700;margin-top:4px;">${teamHtml(m.teamA)}</div>
             <div style="font-size:12px;color:var(--text-muted);margin:2px 0;">vs</div>
-            <div style="font-size:15px;font-weight:700;">${getTeamLabel(m.teamB)}</div>
+            <div style="font-size:15px;font-weight:700;">${teamHtml(m.teamB)}</div>
             <div style="font-size:13px;color:var(--accent);font-weight:700;margin-top:6px;">Target Total: ${target} pts</div>
         </div>
 
@@ -1414,7 +1490,7 @@ function showRecordResult(matchId) {
             <!-- Team A input -->
             <div class="form-group flex-1" style="text-align:center;">
                 <label class="form-label" style="text-align:center;font-size:12px;margin-bottom:4px;">
-                    ${getTeamLabel(m.teamA)}
+                    ${teamHtml(m.teamA)}
                 </label>
                 <div style="display:flex;align-items:center;gap:4px;">
                     <button type="button" class="btn btn-outline btn-sm" id="btn-dec-a" style="padding:10px 12px;font-size:18px;">−</button>
@@ -1429,7 +1505,7 @@ function showRecordResult(matchId) {
             <!-- Team B input -->
             <div class="form-group flex-1" style="text-align:center;">
                 <label class="form-label" style="text-align:center;font-size:12px;margin-bottom:4px;">
-                    ${getTeamLabel(m.teamB)}
+                    ${teamHtml(m.teamB)}
                 </label>
                 <div style="display:flex;align-items:center;gap:4px;">
                     <button type="button" class="btn btn-outline btn-sm" id="btn-dec-b" style="padding:10px 12px;font-size:18px;">−</button>
@@ -1501,11 +1577,12 @@ function showRecordResult(matchId) {
         const sB = parseInt(inputB.value, 10) || 0;
         overlay.classList.remove('visible');
 
+        // Toast first, so round/tournament messages from saving can replace it
+        showToast('✅ Score saved!');
         const isPlate = T.plateBracket.some(x => x.id === matchId);
         if (isPlate) completePlateMatch(matchId, sA, sB);
         else         recordResult(matchId, sA, sB);
 
-        showToast('✅ Score saved!');
         renderTournamentPage();
     };
     overlay.classList.add('visible');
@@ -1513,13 +1590,31 @@ function showRecordResult(matchId) {
 
 /* ── 9.6 Confirmation Modals ─────────────────────────────── */
 async function confirmFinishMatch() {
-    const ok = await showModal('Finish Match?', 'End this match and record the result.', 'Finish', false, true);
-    if (!ok) return;
-    matchState.status = 'finished';
-    matchState.winner = matchState.setsA >= matchState.setsB ? 'A' : 'B';
+    const ok = await showModal('Finish Match?', 'End this match now and save the result.', 'Finish', false, true);
+    if (!ok || matchState.status !== 'active') return;
+
+    const s   = matchState;
+    const stb = s.tiebreakMode === 'supertiebreak';
+    // Keep the unfinished set in the record
+    const curA = stb ? s.tbPointsA : s.gamesA;
+    const curB = stb ? s.tbPointsB : s.gamesB;
+    if (curA || curB) s.setHistory.push(stb ? { a: curA, b: curB, stb: true } : { a: curA, b: curB });
+
+    // Winner: more sets, else leader of the current set, else none
+    let winner = null;
+    if (s.setsA !== s.setsB)  winner = s.setsA > s.setsB ? 'A' : 'B';
+    else if (curA !== curB)   winner = curA > curB ? 'A' : 'B';
+    else if (s.tiebreakMode === 'tiebreak' && s.tbPointsA !== s.tbPointsB) {
+        winner = s.tbPointsA > s.tbPointsB ? 'A' : 'B';
+    }
+
+    s.status = 'finished';
+    s.winner = winner;
     appendMatchLog();
+    saveMatch();
     renderMatchPage();
-    showToast('Match saved!', 'success');
+    const name = winner === 'A' ? s.config.teamA : winner === 'B' ? s.config.teamB : null;
+    showToast(name ? `Match saved — ${name} wins` : 'Match saved — no winner', 'success');
 }
 
 async function confirmClearLog() {
@@ -1532,7 +1627,9 @@ async function confirmClearLog() {
     }
 }
 
-async function confirmDeletePlayer(id, name) {
+async function confirmDeletePlayer(id) {
+    const name = getPlayers().find(p => p.id === id)?.name;
+    if (!name) return;
     const ok = await showModal(`Delete "${name}"?`, 'Remove this player from the list.', 'Delete', true, true);
     if (ok) {
         deletePlayer(id);
@@ -1573,7 +1670,9 @@ function submitAddPlayer() {
     }
 }
 
-function promptEditPlayer(id, oldName) {
+function promptEditPlayer(id) {
+    const oldName = getPlayers().find(p => p.id === id)?.name;
+    if (!oldName) return;
     const newName = prompt(`Edit player name:`, oldName);
     if (!newName?.trim() || newName.trim() === oldName) return;
     updatePlayer(id, newName.trim());
