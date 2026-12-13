@@ -41,9 +41,16 @@
 
     /* Text Colors */
     --text-primary:     #ededed;
-    --text-secondary:   rgba(255, 255, 255, 0.65);
-    --text-muted:       rgba(255, 255, 255, 0.42);
+    --text-secondary:   rgba(255, 255, 255, 0.7);
+    --text-muted:       rgba(255, 255, 255, 0.55);
     --text-on-accent:   #000000;
+    --accent-text:      var(--accent);          /* accent used as text color */
+    --accent-soft:      rgba(204, 255, 0, 0.12);
+
+    /* Surfaces */
+    --surface-raised:   #1a2540;                /* modals, toasts */
+    --nav-bg:           rgba(10, 18, 36, 0.96);
+    --overlay-bg:       rgba(0, 0, 0, 0.7);
 
     /* Typography */
     --font:             -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
@@ -66,14 +73,23 @@
 }
 
 [data-theme="light"] {
-    --bg-primary:       #f0f2f5;
-    --bg-secondary:     #ffffff;
-    --bg-glass:         rgba(0, 0, 0, 0.05);
-    --bg-glass-hover:   rgba(0, 0, 0, 0.08);
-    --bg-glass-border:  rgba(0, 0, 0, 0.1);
-    --text-primary:     #1a1a2e;
-    --text-secondary:   rgba(0, 0, 0, 0.6);
-    --text-muted:       rgba(0, 0, 0, 0.38);
+    --bg-primary:       #eef1f5;
+    --bg-secondary:     #f7f8fa;
+    --bg-glass:         #ffffff;
+    --bg-glass-hover:   #f1f3f6;
+    --bg-glass-border:  rgba(15, 23, 42, 0.12);
+    --text-primary:     #111827;
+    --text-secondary:   rgba(17, 24, 39, 0.72);
+    --text-muted:       rgba(17, 24, 39, 0.6);
+    --accent-text:      #4d6b00;                /* lime is unreadable on white */
+    --accent-soft:      rgba(136, 180, 0, 0.14);
+    --success:          #0a8f4d;
+    --danger:           #d32f2f;
+    --warning:          #b45f00;
+    --gold:             #9a7400;
+    --surface-raised:   #ffffff;
+    --nav-bg:           rgba(255, 255, 255, 0.96);
+    --overlay-bg:       rgba(15, 23, 42, 0.45);
 }
 
 /* ─── 2. RESET & GLOBAL BASE ─────────────────────────────── */
@@ -171,7 +187,7 @@ input::placeholder {
     width: 100%;
     max-width: 480px;
     height: var(--nav-height);
-    background: rgba(10, 18, 36, 0.96);
+    background: var(--nav-bg);
     backdrop-filter: blur(24px);
     -webkit-backdrop-filter: blur(24px);
     border-top: 1px solid var(--bg-glass-border);
@@ -198,7 +214,7 @@ input::placeholder {
 }
 
 .nav-item:active { transform: scale(0.88); }
-.nav-item.active { color: var(--accent); }
+.nav-item.active { color: var(--accent-text); }
 
 .nav-icon   { font-size: 22px; line-height: 1; }
 .nav-label  { font-size: 10px; font-weight: 600; letter-spacing: 0.4px; }
@@ -287,7 +303,8 @@ input::placeholder {
 .btn-sm    { padding: 8px 14px; font-size: 13px; border-radius: var(--radius-md); }
 .btn-lg    { padding: 16px 28px; font-size: 17px; border-radius: var(--radius-xl); }
 .btn-block { width: 100%; }
-.btn-icon  { padding: 8px; border-radius: var(--radius-md); }
+.btn-icon  { padding: 8px; border-radius: var(--radius-md); min-width: 44px; min-height: 44px; }
+.btn:disabled { opacity: 0.4; cursor: default; transform: none; }
 
 /* ─── 7. FORM CONTROLS & DROPDOWNS ───────────────────────── */
 .form-group  { display: flex; flex-direction: column; gap: 6px; }
@@ -329,7 +346,7 @@ input::placeholder {
 .badge-danger  { background: rgba(255, 82, 82, 0.15); color: var(--danger);  border-color: rgba(255, 82, 82, 0.3); }
 .badge-gold    { background: rgba(255, 215, 0, 0.15); color: var(--gold);    border-color: rgba(255, 215, 0, 0.3); }
 .badge-muted   { background: var(--bg-glass);        color: var(--text-muted); border-color: var(--bg-glass-border); }
-.badge-accent  { background: rgba(204, 255, 0, 0.15); color: var(--accent);  border-color: rgba(204, 255, 0, 0.3); }
+.badge-accent  { background: var(--accent-soft); color: var(--accent-text);  border-color: rgba(204, 255, 0, 0.3); }
 
 /* ─── 9. DATA TABLES (STANDINGS) ─────────────────────────── */
 .table-container {
@@ -391,101 +408,107 @@ input::placeholder {
 
 /* ─── 11. SCOREBOARD & SCORING CONTROLS ──────────────────── */
 .scoreboard {
-    display: flex;
-    gap: 6px;
-    margin-bottom: 20px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 16px;
 }
 
 .team-panel {
-    flex: 1;
     background: var(--bg-glass);
-    border: 1px solid var(--bg-glass-border);
+    border: 1.5px solid var(--bg-glass-border);
     border-radius: var(--radius-xl);
-    padding: 16px 10px;
+    padding: 14px 12px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 4px;
-    transition: all 0.25s ease;
+    gap: 10px;
+    transition: border-color 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
 }
+.team-panel.serving { border-color: var(--accent-text); }
 .team-panel.winner {
-    background: rgba(204, 255, 0, 0.08);
-    border-color: var(--accent);
+    background: var(--accent-soft);
+    border-color: var(--accent-text);
     box-shadow: 0 0 24px var(--accent-glow);
 }
 
 .team-name {
-    font-size: 12px;
+    font-size: 15px;
     font-weight: 700;
-    color: var(--text-muted);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
+    color: var(--text-primary);
     text-align: center;
-    line-height: 1.3;
-}
-
-.score-sets   { font-size: 40px; font-weight: 800; color: var(--accent); line-height: 1; }
-.score-games  { font-size: 22px; font-weight: 700; color: var(--text-primary); line-height: 1; }
-.score-points { font-size: 26px; font-weight: 800; color: var(--text-secondary); line-height: 1; }
-
-.scoreboard-divider {
+    line-height: 1.25;
+    min-height: 38px;               /* two lines, keeps both panels aligned */
     display: flex;
-    flex-direction: column;
     align-items: center;
-    justify-content: center;
-    gap: 4px;
-    padding-top: 38px;
-}
-.score-label {
-    font-size: 9px;
-    font-weight: 700;
-    color: var(--text-muted);
-    letter-spacing: 0.8px;
-    text-transform: uppercase;
-    width: 40px;
-    text-align: center;
+    overflow-wrap: anywhere;
 }
 
-.score-controls {
-    display: flex;
-    flex-direction: column;
+.serve-chip {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    padding: 3px 10px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    visibility: hidden;             /* keeps its space so panels stay aligned */
+}
+.team-panel.serving .serve-chip { visibility: visible; }
+
+.score-points {
+    font-size: 64px;
+    font-weight: 800;
+    line-height: 1;
+    color: var(--accent-text);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -1px;
+}
+
+.score-stats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     gap: 6px;
     width: 100%;
-    margin-top: 10px;
+}
+.score-stat {
+    background: var(--bg-glass);
+    border: 1px solid var(--bg-glass-border);
+    border-radius: var(--radius-md);
+    padding: 6px 4px;
+    text-align: center;
+}
+.score-stat-value {
+    font-size: 20px;
+    font-weight: 800;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+}
+.score-stat-label {
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
 }
 
 .btn-score-add {
     width: 100%;
-    padding: 16px 0;
+    min-height: 72px;
     background: var(--accent);
     color: var(--text-on-accent);
     border: none;
     border-radius: var(--radius-lg);
-    font-size: 20px;
+    font-size: 18px;
     font-weight: 800;
     cursor: pointer;
-    transition: all 0.12s ease;
+    transition: transform 0.12s ease, background 0.12s ease;
     touch-action: manipulation;
 }
 .btn-score-add:active {
-    transform: scale(0.94);
+    transform: scale(0.95);
     background: var(--accent-dark);
 }
-
-.btn-score-sub {
-    width: 100%;
-    padding: 10px 0;
-    background: rgba(255, 82, 82, 0.13);
-    color: var(--danger);
-    border: 1px solid rgba(255, 82, 82, 0.25);
-    border-radius: var(--radius-md);
-    font-size: 15px;
-    font-weight: 700;
-    cursor: pointer;
-    transition: all 0.12s ease;
-    touch-action: manipulation;
-}
-.btn-score-sub:active { transform: scale(0.95); }
 
 .set-history {
     display: flex;
@@ -509,11 +532,11 @@ input::placeholder {
 .winner-banner {
     text-align: center;
     padding: 16px;
-    background: rgba(204, 255, 0, 0.1);
-    border: 1px solid var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-text);
     border-radius: var(--radius-lg);
     font-size: 18px;
-    color: var(--accent);
+    color: var(--accent-text);
     margin-bottom: 16px;
     font-weight: 800;
 }
@@ -523,7 +546,7 @@ input::placeholder {
     gap: 10px;
     margin-top: 8px;
 }
-.match-actions .btn { flex: 1; }
+.match-actions .btn { flex: 1; min-width: 0; white-space: normal; }
 
 /* ─── 12. COURT CARDS & MATCH CARDS ──────────────────────── */
 .court-grid {
@@ -557,7 +580,7 @@ input::placeholder {
 .match-card-teams   { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .match-card-team    { flex: 1; font-size: 13px; font-weight: 600; }
 .match-card-team.right { text-align: right; }
-.match-card-score   { padding: 4px 10px; font-size: 15px; font-weight: 800; color: var(--accent); }
+.match-card-score   { padding: 4px 10px; font-size: 15px; font-weight: 800; color: var(--accent-text); white-space: nowrap; }
 .match-card-actions { display: flex; gap: 6px; margin-top: 8px; }
 .match-card-actions .btn { flex: 1; }
 
@@ -565,7 +588,7 @@ input::placeholder {
 .modal-overlay {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.7);
+    background: var(--overlay-bg);
     backdrop-filter: blur(6px);
     z-index: var(--z-overlay);
     display: flex;
@@ -582,7 +605,7 @@ input::placeholder {
 }
 
 .modal {
-    background: #1a2540;
+    background: var(--surface-raised);
     border: 1px solid var(--bg-glass-border);
     border-radius: var(--radius-xl);
     padding: 24px;
@@ -604,19 +627,22 @@ input::placeholder {
     top: 20px;
     left: 50%;
     transform: translateX(-50%) translateY(-80px);
-    background: #1e293b;
+    background: var(--surface-raised);
     color: var(--text-primary);
     border: 1px solid var(--bg-glass-border);
-    border-radius: var(--radius-pill);
+    border-radius: var(--radius-lg);
     padding: 10px 20px;
     font-size: 14px;
     font-weight: 600;
     z-index: var(--z-toast);
-    white-space: nowrap;
-    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+    width: max-content;
+    max-width: calc(100vw - 32px);
+    text-align: center;
+    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
     transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
     pointer-events: none;
 }
+.toast { transform: translateX(-50%) translateY(calc(-100% - 40px)); }
 .toast.show { transform: translateX(-50%) translateY(0); }
 
 .empty-state {
@@ -629,7 +655,85 @@ input::placeholder {
 }
 .empty-state-icon  { font-size: 48px; }
 .empty-state-title { font-size: 18px; font-weight: 700; }
-.empty-state-text  { font-size: 14px; color: var(--text-muted); max-width: 240px; text-align: center; }
+.empty-state-text  { font-size: 14px; color: var(--text-muted); max-width: 260px; text-align: center; }
+
+/* Segmented control (tabs inside a page) */
+.segmented {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 4px;
+    padding: 4px;
+    background: var(--bg-glass);
+    border: 1px solid var(--bg-glass-border);
+    border-radius: var(--radius-lg);
+    margin-bottom: 16px;
+}
+.segmented button {
+    min-height: 40px;
+    border-radius: var(--radius-md);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-muted);
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.segmented button[aria-selected="true"] {
+    background: var(--accent);
+    color: var(--text-on-accent);
+}
+
+/* Resume cards on Home (live match, running tournament) */
+.resume-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    text-align: left;
+    background: var(--bg-glass);
+    border: 1.5px solid var(--accent-text);
+    border-radius: var(--radius-xl);
+    padding: 14px 16px;
+    cursor: pointer;
+    margin-bottom: 10px;
+    transition: background 0.15s ease;
+}
+.resume-card:hover { background: var(--bg-glass-hover); }
+.resume-card-icon  { font-size: 26px; flex-shrink: 0; }
+.resume-card-body  { flex: 1; min-width: 0; }
+.resume-card-kicker {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--accent-text);
+}
+.resume-card-title {
+    font-size: 16px;
+    font-weight: 700;
+    margin-top: 2px;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+}
+.resume-card-meta  { font-size: 13px; color: var(--text-muted); margin-top: 2px; }
+.resume-card-meta span, .nowrap { white-space: nowrap; }
+.resume-card-go    { font-size: 14px; font-weight: 700; color: var(--accent-text); flex-shrink: 0; }
+
+.hint {
+    font-size: 13px;
+    color: var(--text-muted);
+    margin-top: 8px;
+}
+
+/* Visible to screen readers only */
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+}
 
 /* ─── 14. UTILITIES & ANIMATIONS ─────────────────────────── */
 .flex         { display: flex; }
@@ -648,7 +752,7 @@ input::placeholder {
 .text-success { color: var(--success); }
 .text-danger  { color: var(--danger); }
 .text-warning { color: var(--warning); }
-.text-accent  { color: var(--accent); }
+.text-accent  { color: var(--accent-text); }
 .text-center  { text-align: center; }
 .font-bold    { font-weight: 700; }
 .font-black   { font-weight: 800; }

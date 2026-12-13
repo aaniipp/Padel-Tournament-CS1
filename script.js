@@ -430,7 +430,7 @@ function addPlayer(name) {
     if (!trimmed) return null;
     const players = getPlayers();
     if (players.some(p => p.name.toLowerCase() === trimmed.toLowerCase())) return null;
-    const player = { id: `p_${Date.now()}`, name: trimmed };
+    const player = { id: `p_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, name: trimmed };
     players.push(player);
     savePlayers(players);
     return player;
@@ -990,23 +990,56 @@ function renderHomePage() {
     if (!el) return;
 
     const hasTournament = T.status === 'active' && T.id;
+    const hasLiveMatch  = matchState.status === 'active';
     const log = getMatchLog();
+    const s   = matchState;
+
+    // What is in progress comes first, so it can be resumed with one tap
+    let resume = '';
+    if (hasLiveMatch) {
+        const pts = getPointLabels();
+        resume += `
+        <button class="resume-card" onclick="navigateTo('match')">
+            <span class="resume-card-icon">⚡</span>
+            <span class="resume-card-body">
+                <span class="resume-card-kicker">Live match</span>
+                <span class="resume-card-title" style="display:block;">${esc(s.config.teamA)} vs ${esc(s.config.teamB)}</span>
+                <span class="resume-card-meta" style="display:block;">
+                    <span>Sets ${s.setsA}–${s.setsB}</span> · <span>Games ${s.gamesA}–${s.gamesB}</span> · <span>Points ${esc(pts.a)}–${esc(pts.b)}</span>
+                </span>
+            </span>
+            <span class="resume-card-go">Resume →</span>
+        </button>`;
+    }
+    if (hasTournament) {
+        const live = [...getRoundMatches(T.currentRound), ...T.plateBracket]
+            .filter(m => m.status === 'in_progress').length;
+        resume += `
+        <button class="resume-card" onclick="navigateTo('standings')">
+            <span class="resume-card-icon">🏆</span>
+            <span class="resume-card-body">
+                <span class="resume-card-kicker">Tournament · Round ${T.currentRound}/${T.totalRounds}</span>
+                <span class="resume-card-title" style="display:block;">${esc(T.name)}</span>
+                <span class="resume-card-meta" style="display:block;">
+                    ${live ? `${live} match${live > 1 ? 'es' : ''} on court` : 'Waiting for courts'}
+                </span>
+            </span>
+            <span class="resume-card-go">Open →</span>
+        </button>`;
+    }
 
     el.innerHTML = `
-        <div class="empty-state" style="padding-top:24px;">
+        ${resume ? `<div class="section-title">In progress</div>${resume}` : `
+        <div class="empty-state" style="padding:16px 20px 28px;">
             <div class="empty-state-icon">🎾</div>
-            <div class="empty-state-title">Padel Tournament</div>
-            <div class="empty-state-text">Local scoring & tournament management</div>
-        </div>
+            <div class="empty-state-title">Ready to play?</div>
+            <div class="empty-state-text">Score a single match, or run an Americano or Mexicano tournament.</div>
+        </div>`}
 
-        <div class="flex flex-col gap-sm" style="margin-top:8px;">
+        <div class="flex flex-col gap-sm" style="margin-top:${resume ? '20px' : '0'};">
             <button class="btn btn-primary btn-lg btn-block" onclick="showMatchSetup()">
                 ⚡ Quick Match
             </button>
-            ${hasTournament ? `
-            <button class="btn btn-warning btn-lg btn-block" onclick="navigateTo('standings')">
-                📊 Continue: ${esc(T.name)} · Round ${T.currentRound}/${T.totalRounds}
-            </button>` : ''}
             <button class="btn btn-outline btn-lg btn-block" onclick="showTournamentSetup()">
                 🏆 New Tournament
             </button>
@@ -1030,13 +1063,13 @@ let homeShowAllLog = false;
 function renderLogCards(log) {
     return log.map(m => `
         <div class="card" style="margin-bottom:8px;">
-            <div class="flex flex-between" style="align-items:center;">
-                <div style="font-size:14px;font-weight:600;">${esc(m.teamA)} vs ${esc(m.teamB)}</div>
+            <div style="font-size:14px;font-weight:600;">${esc(m.teamA)} vs ${esc(m.teamB)}</div>
+            <div style="font-size:13px;margin-top:4px;">
                 ${m.winner
-                    ? `<span class="badge badge-accent">🏆 ${esc(m.winner)}</span>`
-                    : `<span class="badge badge-muted">No winner</span>`}
+                    ? `🏆 <strong class="text-accent">${esc(m.winner)}</strong> won`
+                    : `<span class="text-muted">Ended with no winner</span>`}
             </div>
-            <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">
+            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
                 ${(m.setHistory || []).map(formatSet).join(', ') || '—'} &bull;
                 ${new Date(m.date).toLocaleDateString('en-GB')}
             </div>
@@ -1076,12 +1109,7 @@ function renderMatchPage() {
         return;
     }
 
-    const { a: labelA, b: labelB } = getPointLabels();
-    const svcA = s.serverTeam === 'A' && s.status === 'active' ? ' 🎾' : '';
-    const svcB = s.serverTeam === 'B' && s.status === 'active' ? ' 🎾' : '';
-    // During a super tiebreak there are no games: only the points column counts
-    const gamesA = s.tiebreakMode === 'supertiebreak' ? '–' : s.gamesA;
-    const gamesB = s.tiebreakMode === 'supertiebreak' ? '–' : s.gamesB;
+    const labels     = getPointLabels();
     const winnerName = s.winner === 'A' ? s.config.teamA : s.winner === 'B' ? s.config.teamB : null;
 
     const setHist = s.setHistory.map(h => `<span class="set-badge">${formatSet(h)}</span>`).join('');
@@ -1094,41 +1122,14 @@ function renderMatchPage() {
     const isFinished = s.status === 'finished';
 
     el.innerHTML = `
-        <div class="set-history">${setHist}${modeBadge}</div>
+        <div class="set-history">
+            ${setHist}${modeBadge}
+            ${!isFinished && !modeBadge ? `<span class="badge badge-muted">${DEUCE_MODES[getDeuceMode(s.config)].label}</span>` : ''}
+        </div>
 
-        <div class="scoreboard">
-            <!-- Team A -->
-            <div class="team-panel ${s.winner === 'A' ? 'winner' : ''}">
-                <div class="team-name">${esc(s.config.teamA)}${svcA}</div>
-                <div class="score-sets">${s.setsA}</div>
-                <div class="score-games">${gamesA}</div>
-                <div class="score-points">${labelA}</div>
-                ${!isFinished ? `
-                <div class="score-controls">
-                    <button class="btn-score-add" onclick="scorePoint('A')">+1</button>
-                    <button class="btn-score-sub" onclick="undo()">−1</button>
-                </div>` : ''}
-            </div>
-
-            <!-- Divider Labels -->
-            <div class="scoreboard-divider">
-                <div class="score-label">Sets</div>
-                <div class="score-label">Games</div>
-                <div class="score-label">Pts</div>
-            </div>
-
-            <!-- Team B -->
-            <div class="team-panel ${s.winner === 'B' ? 'winner' : ''}">
-                <div class="team-name">${esc(s.config.teamB)}${svcB}</div>
-                <div class="score-sets">${s.setsB}</div>
-                <div class="score-games">${gamesB}</div>
-                <div class="score-points">${labelB}</div>
-                ${!isFinished ? `
-                <div class="score-controls">
-                    <button class="btn-score-add" onclick="scorePoint('B')">+1</button>
-                    <button class="btn-score-sub" onclick="undo()">−1</button>
-                </div>` : ''}
-            </div>
+        <div class="scoreboard" aria-live="polite">
+            ${renderTeamPanel('A', labels.a)}
+            ${renderTeamPanel('B', labels.b)}
         </div>
 
         ${isFinished ? `
@@ -1138,8 +1139,8 @@ function renderMatchPage() {
 
         <div class="match-actions">
             ${!isFinished ? `
-            <button class="btn btn-outline" onclick="undo()" ${canUndo() ? '' : 'disabled'}>↩ Undo</button>
-            <button class="btn btn-danger" onclick="confirmFinishMatch()">✅ Finish</button>
+            <button class="btn btn-outline" onclick="undo()" ${canUndo() ? '' : 'disabled'}>↩ Undo last point</button>
+            <button class="btn btn-danger" onclick="confirmFinishMatch()">End match</button>
             ` : `
             <button class="btn btn-primary btn-block" onclick="showMatchSetup()">+ New Match</button>
             `}
@@ -1150,6 +1151,42 @@ function renderMatchPage() {
     `;
 }
 
+/**
+ * One team's side of the scoreboard: name, serve marker, current points
+ * (the biggest number), games and sets, and the +1 button.
+ */
+function renderTeamPanel(team, pointLabel) {
+    const s        = matchState;
+    const name     = team === 'A' ? s.config.teamA : s.config.teamB;
+    const active   = s.status === 'active';
+    const serving  = active && s.serverTeam === team;
+    // During a super tiebreak there are no games: only the points count
+    const games    = s.tiebreakMode === 'supertiebreak' ? '–' : (team === 'A' ? s.gamesA : s.gamesB);
+    const sets     = team === 'A' ? s.setsA : s.setsB;
+    const classes  = ['team-panel', serving ? 'serving' : '', s.winner === team ? 'winner' : ''].join(' ');
+
+    return `
+        <div class="${classes}">
+            <div class="team-name">${esc(name)}</div>
+            <span class="serve-chip">🎾 Serving</span>
+            <div class="score-points" aria-label="${esc(name)} points: ${esc(pointLabel)}">${esc(pointLabel)}</div>
+            <div class="score-stats">
+                <div class="score-stat">
+                    <div class="score-stat-value">${games}</div>
+                    <div class="score-stat-label">Games</div>
+                </div>
+                <div class="score-stat">
+                    <div class="score-stat-value">${sets}</div>
+                    <div class="score-stat-label">Sets</div>
+                </div>
+            </div>
+            ${active ? `
+            <button class="btn-score-add" onclick="scorePoint('${team}')" aria-label="Point for ${esc(name)}">
+                + Point
+            </button>` : ''}
+        </div>`;
+}
+
 /* ── 8.3 TOURNAMENT / STANDINGS PAGE ─────────────────────── */
 function renderTournamentPage() {
     const el = document.getElementById('standings-content');
@@ -1158,48 +1195,136 @@ function renderTournamentPage() {
     if (!T.id || T.status === 'setup') {
         el.innerHTML = `
             <div class="empty-state">
-                <div class="empty-state-icon">📊</div>
-                <div class="empty-state-title">No Tournament</div>
-                <div class="empty-state-text">Create a tournament to see standings and match schedule.</div>
+                <div class="empty-state-icon">🏆</div>
+                <div class="empty-state-title">No tournament yet</div>
+                <div class="empty-state-text">Add at least 4 players, then start an Americano or Mexicano tournament.</div>
                 <button class="btn btn-primary" onclick="showTournamentSetup()">+ New Tournament</button>
             </div>`;
         return;
     }
 
-    const standings  = getTournamentStandings();
-    const hasDraws   = standings.some(p => p.draws > 0);
-    const curMatches = getRoundMatches(T.currentRound);
-    const resting    = getRestingPlayers(T.currentRound);
     const ci         = getCourtsInfo();
+    const finished   = T.status === 'finished';
+    const champion   = finished ? getTournamentStandings()[0] : null;
+    const doneCount  = [...T.matches, ...T.plateBracket].filter(m => m.status === 'completed').length;
 
-    const completedMatches = [...T.matches, ...T.plateBracket]
-        .filter(m => m.status === 'completed')
-        .sort((a, b) => new Date(b.completedAt || 0) - new Date(a.completedAt || 0));
+    const tabs = [
+        { id: 'matches',   label: 'Matches' },
+        { id: 'standings', label: 'Standings' },
+        { id: 'history',   label: `History${doneCount ? ` (${doneCount})` : ''}` },
+    ];
+
+    let body = '';
+    if (tournamentTab === 'standings')    body = renderStandingsTab();
+    else if (tournamentTab === 'history') body = renderHistoryTab();
+    else                                  body = renderMatchesTab();
 
     el.innerHTML = `
         <!-- Header -->
         <div class="card" style="margin-bottom:16px;">
-            <div class="flex flex-between" style="align-items:flex-start;">
-                <div>
-                    <div style="font-size:18px;font-weight:800;">${esc(T.name)}</div>
-                    <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
-                        <span class="badge badge-accent">${T.format.toUpperCase()}</span>
-                        <span class="badge badge-muted">Round ${T.currentRound}/${T.totalRounds}</span>
-                        <span class="badge ${T.status === 'finished' ? 'badge-gold' : 'badge-success'}">${T.status}</span>
-                    </div>
-                </div>
-                <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px;">
-                    <button class="btn btn-danger btn-sm" style="padding:4px 10px;font-size:11px;" onclick="confirmDeleteTournament()">
-                        🗑 Reset
-                    </button>
-                    <small class="text-muted" style="font-size:11px;">${ci.available}/${ci.all.length} courts free</small>
-                </div>
+            <div style="font-size:18px;font-weight:800;overflow-wrap:anywhere;">${esc(T.name)}</div>
+            <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <span class="badge badge-accent">${T.format === 'mexicano' ? 'Mexicano' : 'Americano'}</span>
+                <span class="badge badge-muted">Round ${T.currentRound}/${T.totalRounds}</span>
+                ${finished
+                    ? '<span class="badge badge-gold">Finished</span>'
+                    : `<span class="badge ${ci.available ? 'badge-success' : 'badge-muted'}">${ci.available}/${ci.all.length} courts free</span>`}
             </div>
+            ${champion ? `
+            <div style="margin-top:12px;font-size:15px;font-weight:700;">
+                🥇 Winner: <span class="text-accent">${esc(champion.name)}</span> · ${champion.points || 0} pts
+            </div>` : ''}
         </div>
 
-        <!-- Standings Table -->
-        <div class="section-title">Standings</div>
-        <div class="table-container card" style="margin-bottom:20px;padding:0;">
+        <div class="segmented" role="tablist" aria-label="Tournament views">
+            ${tabs.map(t => `
+            <button role="tab" aria-selected="${tournamentTab === t.id}"
+                onclick="tournamentTab='${t.id}'; renderTournamentPage();">${t.label}</button>`).join('')}
+        </div>
+
+        ${body}
+
+        <div style="margin-top:32px;">
+            <button class="btn btn-ghost btn-sm btn-block text-danger" onclick="confirmDeleteTournament()">
+                End tournament and clear its data
+            </button>
+        </div>
+    `;
+}
+
+let tournamentTab = 'matches';
+
+/** One tournament match: status, court, teams, score and its next action. */
+function renderTournamentMatchCard(m, isPlate = false) {
+    const court = m.courtName || (m.courtId ? T.courts.find(c => c.id === m.courtId)?.name : '') || 'No court yet';
+    const statusBadge = m.status === 'in_progress'
+        ? '<span class="badge badge-success">▶ On court</span>'
+        : m.status === 'completed'
+        ? '<span class="badge badge-muted">✓ Done</span>'
+        : '<span class="badge badge-warning">⏳ Waiting for court</span>';
+    return `
+        <div class="match-card" ${isPlate ? 'style="border-color:rgba(255,152,0,0.35);"' : ''}>
+            <div class="match-card-meta">
+                <span style="display:flex;gap:6px;">${isPlate ? '<span class="badge badge-warning">Plate</span>' : ''}${statusBadge}</span>
+                <small class="text-muted">${court}</small>
+            </div>
+            <div class="match-card-teams">
+                <div class="match-card-team ${m.winnerId === 'A' ? 'text-accent font-bold' : ''}">
+                    ${teamHtml(m.teamA)} ${m.winnerId === 'A' ? '🏆' : ''}
+                </div>
+                <div class="match-card-score">
+                    ${m.status === 'completed' ? `${m.scoreA}–${m.scoreB}` : 'vs'}
+                </div>
+                <div class="match-card-team right ${m.winnerId === 'B' ? 'text-accent font-bold' : ''}">
+                    ${m.winnerId === 'B' ? '🏆 ' : ''}${teamHtml(m.teamB)}
+                </div>
+            </div>
+            <div class="match-card-actions">
+                ${m.status === 'pending' ? `<button class="btn btn-outline btn-sm" onclick="assignCourt('${m.id}');renderTournamentPage();">🎾 Assign court</button>` : ''}
+                ${m.status === 'in_progress' ? `<button class="btn btn-primary btn-sm" onclick="showRecordResult('${m.id}')">Enter score</button>` : ''}
+                ${m.status === 'completed' ? `<button class="btn btn-ghost btn-sm" onclick="showRecordResult('${m.id}')">✏️ Edit score</button>` : ''}
+            </div>
+        </div>`;
+}
+
+function renderMatchesTab() {
+    const curMatches = getRoundMatches(T.currentRound);
+    const resting    = getRestingPlayers(T.currentRound);
+    const ci         = getCourtsInfo();
+    const plates     = T.plateBracket.filter(m => m.status !== 'completed' || T.status === 'finished');
+
+    return `
+        <div class="section-title">Round ${T.currentRound} of ${T.totalRounds}</div>
+        ${resting.length ? `
+        <div class="card" style="margin-bottom:10px;padding:10px 12px;font-size:13px;">
+            😴 <strong>Resting this round:</strong> ${resting.map(p => esc(p.name)).join(', ')}
+        </div>` : ''}
+        ${curMatches.map(m => renderTournamentMatchCard(m)).join('')}
+
+        ${plates.length ? `
+        <div style="margin-top:20px;">
+            <div class="section-title">🏅 Consolation Bracket</div>
+            ${plates.map(m => renderTournamentMatchCard(m, true)).join('')}
+        </div>` : ''}
+
+        <div style="margin-top:20px;">
+            <div class="section-title">Courts</div>
+            <div class="court-grid">
+                ${ci.all.map(c => `
+                <div class="court-card ${c.status}">
+                    <div class="court-card-icon">${c.status === 'available' ? '✅' : c.status === 'in_use' ? '🎾' : '🔧'}</div>
+                    <div class="court-card-name">${c.name}</div>
+                    <div class="court-card-status">${c.status === 'available' ? 'Free' : c.status === 'in_use' ? 'In use' : 'Maintenance'}</div>
+                </div>`).join('')}
+            </div>
+        </div>`;
+}
+
+function renderStandingsTab() {
+    const standings = getTournamentStandings();
+    const hasDraws  = standings.some(p => p.draws > 0);
+    return `
+        <div class="table-container card" style="padding:0;">
             <table class="table">
                 <thead><tr>
                     <th>#</th>
@@ -1215,7 +1340,7 @@ function renderTournamentPage() {
                         <td class="text-success">${p.wins || 0}</td>
                         ${hasDraws ? `<td class="text-muted">${p.draws || 0}</td>` : ''}
                         <td class="text-muted">${p.losses || 0}</td>
-                        <td><strong style="color:var(--accent)">${p.points || 0}</strong></td>
+                        <td><strong class="text-accent">${p.points || 0}</strong></td>
                         <td class="${(p.pointDiff || 0) >= 0 ? 'text-success' : 'text-danger'}">
                             ${(p.pointDiff || 0) > 0 ? '+' : ''}${p.pointDiff || 0}
                         </td>
@@ -1223,137 +1348,52 @@ function renderTournamentPage() {
                 </tbody>
             </table>
         </div>
+        <div class="hint">Ranked by points, then +/- (points won minus points lost), then wins.</div>`;
+}
 
-        <!-- Current Round Matches -->
-        <div class="section-title">Round ${T.currentRound} Matches</div>
-        ${resting.length ? `
-        <div class="card" style="margin-bottom:10px;padding:10px 12px;font-size:13px;">
-            😴 <strong>Resting:</strong> ${resting.map(p => esc(p.name)).join(', ')}
-        </div>` : ''}
-        ${curMatches.map(m => {
-            const court = m.courtId ? T.courts.find(c => c.id === m.courtId) : null;
-            const courtDisplayName = m.courtName || (court ? court.name : '—');
-            const statusBadge = m.status === 'in_progress'
-                ? '<span class="badge badge-success">▶ Live</span>'
-                : m.status === 'completed'
-                ? '<span class="badge badge-muted">✓ Done</span>'
-                : '<span class="badge badge-warning">⏳ Waiting</span>';
-            return `
-            <div class="match-card">
-                <div class="match-card-meta">
-                    ${statusBadge}
-                    <small class="text-muted">${courtDisplayName}</small>
+function renderHistoryTab() {
+    const completed = [...T.matches, ...T.plateBracket]
+        .filter(m => m.status === 'completed')
+        .sort((a, b) => new Date(b.completedAt || 0) - new Date(a.completedAt || 0));
+
+    if (!completed.length) {
+        return `
+        <div class="empty-state" style="padding:32px 20px;">
+            <div class="empty-state-icon">📜</div>
+            <div class="empty-state-title">No results yet</div>
+            <div class="empty-state-text">Finished matches show up here, newest first. You can edit a score from here.</div>
+        </div>`;
+    }
+
+    return completed.map(m => {
+        const winnerName = m.winnerId === 'A' ? teamHtml(m.teamA) : (m.winnerId === 'B' ? teamHtml(m.teamB) : 'Draw');
+        const timeTag = m.completedAt ? new Date(m.completedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        return `
+        <div class="card" style="margin-bottom:8px;padding:12px;">
+            <div class="flex flex-between" style="align-items:center;margin-bottom:6px;gap:6px;">
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                    <span class="badge badge-muted">Round ${m.round}</span>
+                    ${m.courtName ? `<span class="badge badge-accent">📍 ${m.courtName}</span>` : ''}
+                    ${m.phase === 'plate' ? '<span class="badge badge-warning">Plate</span>' : ''}
                 </div>
-                <div class="match-card-teams">
-                    <div class="match-card-team ${m.winnerId === 'A' ? 'text-accent font-bold' : ''}">
-                        ${teamHtml(m.teamA)} ${m.winnerId === 'A' ? '🏆' : ''}
-                    </div>
-                    <div class="match-card-score">
-                        ${m.status === 'completed' ? `${m.scoreA}–${m.scoreB}` : 'vs'}
-                    </div>
-                    <div class="match-card-team right ${m.winnerId === 'B' ? 'text-accent font-bold' : ''}">
-                        ${m.winnerId === 'B' ? '🏆 ' : ''}${teamHtml(m.teamB)}
-                    </div>
-                </div>
-                <div class="match-card-actions">
-                    ${m.status === 'pending' ? `<button class="btn btn-outline btn-sm flex-1" onclick="assignCourt('${m.id}');renderTournamentPage();">🎾 Assign Court</button>` : ''}
-                    ${m.status === 'in_progress' ? `<button class="btn btn-primary btn-sm flex-1" onclick="showRecordResult('${m.id}')">✅ Input Score</button>` : ''}
-                    ${m.status === 'completed' ? `<button class="btn btn-ghost btn-sm flex-1" onclick="showRecordResult('${m.id}')">✏️ Edit Score</button>` : ''}
-                </div>
-            </div>`;
-        }).join('')}
-
-        <!-- Plate Bracket -->
-        ${T.plateBracket.length ? `
-        <div style="margin-top:20px;">
-            <div class="section-title">🏅 Consolation Bracket</div>
-            ${T.plateBracket.map(m => {
-                const courtDisplayName = m.courtName || (m.courtId ? T.courts.find(c => c.id === m.courtId)?.name : '—');
-                return `
-                <div class="match-card" style="border-color:rgba(255,152,0,0.3);">
-                    <div class="match-card-meta">
-                        <span class="badge badge-warning">Plate R${m.round}</span>
-                        <small class="text-muted">${courtDisplayName || ''}</small>
-                    </div>
-                    <div class="match-card-teams">
-                        <div class="match-card-team ${m.winnerId === 'A' ? 'text-accent font-bold' : ''}">
-                            ${teamHtml(m.teamA)} ${m.winnerId === 'A' ? '🏆' : ''}
-                        </div>
-                        <div class="match-card-score">${m.status === 'completed' ? `${m.scoreA}–${m.scoreB}` : 'vs'}</div>
-                        <div class="match-card-team right ${m.winnerId === 'B' ? 'text-accent font-bold' : ''}">
-                            ${m.winnerId === 'B' ? '🏆 ' : ''}${teamHtml(m.teamB)}
-                        </div>
-                    </div>
-                    ${m.status !== 'completed' ? `
-                    <div class="match-card-actions">
-                        ${m.status === 'pending' ? `<button class="btn btn-outline btn-sm flex-1" onclick="assignCourt('${m.id}');renderTournamentPage();">🎾 Assign Court</button>` : ''}
-                        ${m.status === 'in_progress' ? `<button class="btn btn-primary btn-sm flex-1" onclick="showRecordResult('${m.id}')">✅ Input Score</button>` : ''}
-                    </div>` : ''}
-                </div>`;
-            }).join('')}
-        </div>` : ''}
-
-        <!-- Tournament Match History -->
-        <div style="margin-top:24px;">
-            <div class="section-title">📜 Tournament Match History (${completedMatches.length})</div>
-            ${completedMatches.length ? completedMatches.map(m => {
-                const winnerName = m.winnerId === 'A' ? teamHtml(m.teamA) : (m.winnerId === 'B' ? teamHtml(m.teamB) : 'Draw');
-                const courtTag = m.courtName ? `📍 ${m.courtName}` : '📍 Court';
-                const timeTag = m.completedAt ? new Date(m.completedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-                return `
-                <div class="card" style="margin-bottom:8px;padding:12px;">
-                    <div class="flex flex-between" style="align-items:center;margin-bottom:6px;">
-                        <div style="display:flex;gap:6px;align-items:center;">
-                            <span class="badge badge-muted">Round ${m.round}</span>
-                            <span class="badge badge-accent">${courtTag}</span>
-                            ${m.phase === 'plate' ? '<span class="badge badge-warning">Plate</span>' : ''}
-                        </div>
-                        <small class="text-muted">${timeTag}</small>
-                    </div>
-                    <div class="flex flex-between" style="align-items:center;">
-                        <div style="font-size:14px;font-weight:600;flex:1;">
-                            <span class="${m.winnerId === 'A' ? 'text-accent font-bold' : ''}">${teamHtml(m.teamA)}</span>
-                            <span style="color:var(--text-muted);margin:0 4px;">vs</span>
-                            <span class="${m.winnerId === 'B' ? 'text-accent font-bold' : ''}">${teamHtml(m.teamB)}</span>
-                        </div>
-                        <div style="font-size:16px;font-weight:800;color:var(--accent);margin-left:8px;">
-                            ${m.scoreA} – ${m.scoreB}
-                        </div>
-                    </div>
-                    <div class="flex flex-between" style="align-items:center;font-size:11px;color:var(--text-muted);margin-top:4px;">
-                        <span>Winner: <strong class="text-success">${winnerName}</strong>${m.editedAt ? ' · edited' : ''}</span>
-                        <button class="btn btn-ghost btn-sm" style="padding:2px 8px;font-size:11px;" onclick="showRecordResult('${m.id}')">✏️ Edit</button>
-                    </div>
-                </div>`;
-            }).join('') : `
-            <div class="card" style="text-align:center;padding:16px;color:var(--text-muted);font-size:13px;">
-                No completed matches yet. Results will be logged here per court and per round.
-            </div>`}
-        </div>
-
-        <!-- Courts Overview -->
-        <div style="margin-top:24px;">
-            <div class="section-title">Courts Status</div>
-            <div class="court-grid">
-                ${ci.all.map(c => `
-                <div class="court-card ${c.status}">
-                    <div class="court-card-icon">${c.status === 'available' ? '✅' : c.status === 'in_use' ? '🎾' : '🔧'}</div>
-                    <div class="court-card-name">${c.name}</div>
-                    <div class="court-card-status">${c.status === 'available' ? 'Free' : c.status === 'in_use' ? 'In Use' : 'Maintenance'}</div>
-                </div>`).join('')}
+                <small class="text-muted">${timeTag}</small>
             </div>
-        </div>
-
-        <!-- Action Buttons (Always Accessible) -->
-        <div style="margin-top:24px;display:flex;gap:10px;">
-            <button class="btn btn-outline flex-1 btn-sm" onclick="showTournamentSetup()">
-                ➕ New Tournament
-            </button>
-            <button class="btn btn-danger flex-1 btn-sm" onclick="confirmDeleteTournament()">
-                🗑 Clear Tournament
-            </button>
-        </div>
-    `;
+            <div class="flex flex-between" style="align-items:center;gap:8px;">
+                <div style="font-size:14px;font-weight:600;flex:1;">
+                    <span class="${m.winnerId === 'A' ? 'text-accent font-bold' : ''}">${teamHtml(m.teamA)}</span>
+                    <span class="text-muted" style="margin:0 4px;">vs</span>
+                    <span class="${m.winnerId === 'B' ? 'text-accent font-bold' : ''}">${teamHtml(m.teamB)}</span>
+                </div>
+                <div class="text-accent" style="font-size:16px;font-weight:800;white-space:nowrap;">
+                    ${m.scoreA} – ${m.scoreB}
+                </div>
+            </div>
+            <div class="flex flex-between" style="align-items:center;font-size:12px;color:var(--text-muted);margin-top:4px;">
+                <span>Winner: <strong class="text-success">${winnerName}</strong>${m.editedAt ? ' · edited' : ''}</span>
+                <button class="btn btn-ghost btn-sm" onclick="showRecordResult('${m.id}')">✏️ Edit</button>
+            </div>
+        </div>`;
+    }).join('');
 }
 
 /* ── 8.4 SETUP / PLAYERS PAGE ────────────────────────────── */
@@ -1361,49 +1401,60 @@ function renderSetupPage() {
     const el = document.getElementById('setup-content');
     if (!el) return;
     const players = getPlayers();
+    const needed  = Math.max(0, 4 - players.length);
 
     el.innerHTML = `
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
-            <div class="section-title" style="margin:0;">Players (${players.length})</div>
-            <button class="btn btn-success btn-sm" onclick="toggleAddBox()">+ Add</button>
+        <form class="flex gap-sm" style="margin-bottom:8px;" onsubmit="event.preventDefault(); submitAddPlayer();">
+            <label for="new-name-input" class="sr-only">Player name</label>
+            <input type="text" id="new-name-input" class="input flex-1" placeholder="Add a player name"
+                autocomplete="off" enterkeyhint="done" maxlength="30">
+            <button type="submit" class="btn btn-primary">Add</button>
+        </form>
+        <div class="hint" style="margin:0 0 20px;">
+            ${needed
+                ? `Add ${needed} more player${needed > 1 ? 's' : ''} to start a tournament.`
+                : 'Press Enter to add players one after another.'}
         </div>
 
-        <div id="add-box" style="display:none;margin-bottom:12px;">
-            <div class="flex gap-sm">
-                <input type="text" id="new-name-input" class="input flex-1" placeholder="Player name..."
-                    onkeydown="if(event.key==='Enter')submitAddPlayer()">
-                <button class="btn btn-success" onclick="submitAddPlayer()">Add</button>
-            </div>
-        </div>
-
-        <div id="players-list">
-            ${players.length ? players.map(p => `
+        <div class="section-title">Players (${players.length})</div>
+        <div id="players-list" class="card" style="padding:4px 16px;">
+            ${players.length ? players.map(p => editingPlayerId === p.id ? `
+            <form class="player-item" onsubmit="event.preventDefault(); saveEditPlayer('${p.id}');">
+                <div class="avatar">${esc(p.name.charAt(0).toUpperCase())}</div>
+                <label for="edit-name-input" class="sr-only">New name for ${esc(p.name)}</label>
+                <input type="text" id="edit-name-input" class="input flex-1" value="${esc(p.name)}" maxlength="30"
+                    onkeydown="if(event.key==='Escape'){editingPlayerId=null;renderSetupPage();}">
+                <button type="submit" class="btn btn-primary btn-sm">Save</button>
+                <button type="button" class="btn btn-ghost btn-sm" onclick="editingPlayerId=null; renderSetupPage();">Cancel</button>
+            </form>` : `
             <div class="player-item">
                 <div class="avatar">${esc(p.name.charAt(0).toUpperCase())}</div>
                 <div class="player-item-info">
                     <div class="player-item-name">${esc(p.name)}</div>
                 </div>
                 <div class="player-item-actions">
-                    <button class="btn btn-icon btn-ghost"
-                        onclick="promptEditPlayer('${p.id}')">✏️</button>
-                    <button class="btn btn-icon btn-ghost"
+                    <button class="btn btn-icon btn-ghost" aria-label="Rename ${esc(p.name)}"
+                        onclick="editingPlayerId='${p.id}'; renderSetupPage();">✏️</button>
+                    <button class="btn btn-icon btn-ghost" aria-label="Delete ${esc(p.name)}"
                         onclick="confirmDeletePlayer('${p.id}')">🗑</button>
                 </div>
             </div>`).join('') :
-            `<div class="empty-state" style="padding:32px 0;">
+            `<div class="empty-state" style="padding:28px 0;">
                 <div class="empty-state-icon">👥</div>
-                <div class="empty-state-title">No Players Yet</div>
-                <div class="empty-state-text">Add players to get started.</div>
+                <div class="empty-state-title">No players yet</div>
+                <div class="empty-state-text">Type a name above and press Enter. Players are saved on this device.</div>
             </div>`}
         </div>
-
-        <div style="margin-top:24px;">
-            <button class="btn btn-ghost btn-sm btn-block" onclick="toggleTheme()">
-                🌙 Toggle Dark/Light
-            </button>
-        </div>
     `;
+
+    if (editingPlayerId) {
+        const input = document.getElementById('edit-name-input');
+        input?.focus();
+        input?.select();
+    }
 }
+
+let editingPlayerId = null;
 
 
 /* ============================================================
@@ -1508,8 +1559,14 @@ function showMatchSetup() {
     deuceSelect.addEventListener('change', showDeuceHelp);
     showDeuceHelp();
 
-    document.getElementById('wiz-next').onclick = () => {
+    document.getElementById('wiz-next').onclick = async () => {
         overlay.classList.remove('visible');
+        if (matchState.status === 'active') {
+            const ok = await showModal('Replace the live match?',
+                `${matchState.config.teamA} vs ${matchState.config.teamB} is still in progress. It will be discarded and not saved to history.`,
+                'Start new match', true, true);
+            if (!ok) { overlay.classList.add('visible'); return; }
+        }
         startNewMatch({
             teamA:         document.getElementById('ms-teamA').value.trim() || 'Team A',
             teamB:         document.getElementById('ms-teamB').value.trim() || 'Team B',
@@ -1582,12 +1639,27 @@ function showTournamentSetup() {
         </div>
     `;
 
-    document.getElementById('wiz-next').onclick = () => {
-        if (getPlayers().length < 4) {
-            showToast('Add at least 4 players first!', 'warning');
-            return;
-        }
+    if (players.length < 4) {
+        // Not enough players: the main button takes the user where they can fix it
+        document.getElementById('wiz-next').textContent = '👥 Add players';
+        document.getElementById('wiz-next').onclick = () => {
+            overlay.classList.remove('visible');
+            navigateTo('setup');
+            document.getElementById('new-name-input')?.focus();
+        };
+        overlay.classList.add('visible');
+        return;
+    }
+
+    document.getElementById('wiz-next').onclick = async () => {
         overlay.classList.remove('visible');
+        if (T.status === 'active' && T.id) {
+            const ok = await showModal('Replace the running tournament?',
+                `"${T.name}" is still in progress. Its matches and standings will be cleared.`,
+                'Start new tournament', true, true);
+            if (!ok) { overlay.classList.add('visible'); return; }
+        }
+        tournamentTab = 'matches';
         createAndStartTournament({
             name:           document.getElementById('t-name').value.trim() || 'Padel Open',
             format:         document.getElementById('t-format').value,
@@ -1749,7 +1821,7 @@ function showRecordResult(matchId) {
 
 /* ── 9.6 Confirmation Modals ─────────────────────────────── */
 async function confirmFinishMatch() {
-    const ok = await showModal('Finish Match?', 'End this match now and save the result.', 'Finish', false, true);
+    const ok = await showModal('End this match?', 'The current score is saved to match history. The leader wins; a tie ends with no winner.', 'End match', false, true);
     if (!ok || matchState.status !== 'active') return;
 
     const s   = matchState;
@@ -1808,35 +1880,54 @@ async function confirmDeleteTournament() {
 }
 
 /* ── 9.7 Player Actions ──────────────────────────────────── */
-function toggleAddBox() {
-    const box = document.getElementById('add-box');
-    if (!box) return;
-    const showing = box.style.display !== 'none';
-    box.style.display = showing ? 'none' : 'block';
-    if (!showing) document.getElementById('new-name-input')?.focus();
-}
-
 function submitAddPlayer() {
     const input = document.getElementById('new-name-input');
     if (!input) return;
-    const p = addPlayer(input.value);
-    if (p) {
-        input.value = '';
-        renderSetupPage();
-        showToast(`${p.name} added ✅`);
-    } else {
-        showToast('Name already exists or empty', 'warning');
+    const name = input.value.trim();
+    if (!name) {
+        showToast('Type a name first', 'warning');
+        input.focus();
+        return;
     }
+    const p = addPlayer(name);
+    if (!p) {
+        showToast(`"${name}" is already in the list`, 'warning');
+        input.select();
+        return;
+    }
+    renderSetupPage();
+    // Keep the keyboard open so the next name can be typed right away
+    document.getElementById('new-name-input')?.focus();
+    showToast(`${p.name} added`, 'success');
 }
 
-function promptEditPlayer(id) {
-    const oldName = getPlayers().find(p => p.id === id)?.name;
+function saveEditPlayer(id) {
+    const input   = document.getElementById('edit-name-input');
+    const newName = (input?.value || '').trim();
+    const players = getPlayers();
+    const oldName = players.find(p => p.id === id)?.name;
     if (!oldName) return;
-    const newName = prompt(`Edit player name:`, oldName);
-    if (!newName?.trim() || newName.trim() === oldName) return;
-    updatePlayer(id, newName.trim());
+
+    if (!newName) {
+        showToast('Name cannot be empty', 'warning');
+        input?.focus();
+        return;
+    }
+    if (players.some(p => p.id !== id && p.name.toLowerCase() === newName.toLowerCase())) {
+        showToast(`"${newName}" is already in the list`, 'warning');
+        input?.select();
+        return;
+    }
+
+    editingPlayerId = null;
+    if (newName !== oldName) {
+        updatePlayer(id, newName);
+        // Keep the running tournament in step with the new name
+        const tp = T.players.find(p => p.id === id);
+        if (tp) { tp.name = newName; saveTournament(); }
+        showToast('Name updated', 'success');
+    }
     renderSetupPage();
-    showToast('Name updated ✅');
 }
 
 
@@ -1870,7 +1961,21 @@ function showConfetti() {
 
 function toggleTheme() {
     const html = document.documentElement;
-    html.setAttribute('data-theme', html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+    const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    html.setAttribute('data-theme', next);
+    try { localStorage.setItem('pt_theme', next); } catch (e) {}
+    updateThemeButton();
+}
+
+/** Theme button shows the theme it switches to; browser bar color follows the theme. */
+function updateThemeButton() {
+    const dark = document.documentElement.getAttribute('data-theme') !== 'light';
+    const btn  = document.getElementById('theme-btn');
+    if (btn) {
+        btn.textContent = dark ? '☀️' : '🌙';
+        btn.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
+    }
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0f172a' : '#eef1f5');
 }
 
 
@@ -1918,6 +2023,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Load persisted state
     loadMatch();
     loadTournament();
+    updateThemeButton();
 
     // Initial page view
     navigateTo('home');
