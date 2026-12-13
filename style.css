@@ -1,6 +1,6 @@
 /* ============================================================
    PADEL TOURNAMENT PLATFORM — style.css
-   Theme: Court Dark / Elite Minimal
+   Theme: Night Court (frosted glass over soft court lights)
    ============================================================
    TABLE OF CONTENTS:
    1. DESIGN TOKENS & VARIABLES
@@ -21,36 +21,48 @@
 
 /* ─── 1. DESIGN TOKENS & VARIABLES ───────────────────────── */
 :root {
-    /* Background Colors */
-    --bg-primary:       #0f172a;
-    --bg-secondary:     #1e293b;
-    --bg-glass:         rgba(255, 255, 255, 0.07);
+    /* Background: deep ink with coloured light behind the glass */
+    --bg-primary:       #070b1a;
+    --bg-secondary:     #0d1433;
+    --glow-1:           rgba(45, 212, 191, 0.16);   /* teal, top left */
+    --glow-2:           rgba(124, 58, 237, 0.26);   /* violet, right */
+    --glow-3:           rgba(200, 255, 77, 0.12);   /* lime, bottom */
+
+    /* Glass: nested fills (inputs, stats, chips) use these tints without blur */
+    --bg-glass:         rgba(255, 255, 255, 0.06);
     --bg-glass-hover:   rgba(255, 255, 255, 0.11);
-    --bg-glass-border:  rgba(255, 255, 255, 0.1);
+    --bg-glass-border:  rgba(255, 255, 255, 0.12);
+
+    /* Glass panels (cards, nav, dialogs): frosted, with a light top edge */
+    --glass-fill:       linear-gradient(145deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.04));
+    --glass-edge:       rgba(255, 255, 255, 0.16);
+    --glass-blur:       blur(20px) saturate(170%);
+    --glass-shadow:     0 10px 30px rgba(2, 6, 23, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.10);
 
     /* Accent & Status Colors */
-    --accent:           #ccff00;
-    --accent-dark:      #aadd00;
-    --accent-glow:      rgba(204, 255, 0, 0.35);
-    --success:          #00e676;
-    --success-glow:     rgba(0, 230, 118, 0.35);
-    --danger:           #ff5252;
+    --accent:           #c8ff4d;                /* padel-ball lime */
+    --accent-dark:      #b2ef2c;
+    --accent-glow:      rgba(200, 255, 77, 0.30);
+    --success:          #6eeeda;                /* teal, so it never reads as the accent */
+    --success-glow:     rgba(45, 212, 191, 0.35);
+    --danger:           #ffa0a0;
     --danger-glow:      rgba(255, 82, 82, 0.35);
-    --warning:          #ff9800;
-    --gold:             #ffd700;
+    --warning:          #ffb84d;
+    --gold:             #ffde50;
 
     /* Text Colors */
-    --text-primary:     #ededed;
+    --text-primary:     #f1f5f9;
     --text-secondary:   rgba(255, 255, 255, 0.7);
-    --text-muted:       rgba(255, 255, 255, 0.55);
+    --text-muted:       rgba(255, 255, 255, 0.62);
     --text-on-accent:   #000000;
     --accent-text:      var(--accent);          /* accent used as text color */
-    --accent-soft:      rgba(204, 255, 0, 0.12);
+    --accent-soft:      rgba(200, 255, 77, 0.12);
 
     /* Surfaces */
-    --surface-raised:   #1a2540;                /* modals, toasts */
-    --nav-bg:           rgba(10, 18, 36, 0.96);
-    --overlay-bg:       rgba(0, 0, 0, 0.7);
+    --surface-raised:   rgba(20, 27, 58, 0.78);  /* dialogs and toasts: frosted but readable */
+    --nav-bg:           rgba(9, 14, 34, 0.62);
+    --overlay-bg:       rgba(3, 6, 18, 0.55);
+    --chevron:          url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23ffffff%27 stroke-opacity=%270.7%27 stroke-width=%272.5%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27m6 9 6 6 6-6%27/%3E%3C/svg%3E");
 
     /* Typography */
     --font:             -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
@@ -73,23 +85,30 @@
 }
 
 [data-theme="light"] {
-    --bg-primary:       #eef1f5;
-    --bg-secondary:     #f7f8fa;
-    --bg-glass:         #ffffff;
-    --bg-glass-hover:   #f1f3f6;
-    --bg-glass-border:  rgba(15, 23, 42, 0.12);
-    --text-primary:     #111827;
-    --text-secondary:   rgba(17, 24, 39, 0.72);
-    --text-muted:       rgba(17, 24, 39, 0.6);
-    --accent-text:      #4d6b00;                /* lime is unreadable on white */
-    --accent-soft:      rgba(136, 180, 0, 0.14);
-    --success:          #0a8f4d;
-    --danger:           #d32f2f;
-    --warning:          #b45f00;
-    --gold:             #9a7400;
-    --surface-raised:   #ffffff;
-    --nav-bg:           rgba(255, 255, 255, 0.96);
-    --overlay-bg:       rgba(15, 23, 42, 0.45);
+    --bg-primary:       #eef2fb;
+    --bg-secondary:     #f6f4ff;
+    --glow-1:           rgba(45, 212, 191, 0.32);
+    --glow-2:           rgba(167, 139, 250, 0.38);
+    --glow-3:           rgba(190, 242, 100, 0.40);
+    --bg-glass:         rgba(255, 255, 255, 0.55);
+    --bg-glass-hover:   rgba(255, 255, 255, 0.80);
+    --bg-glass-border:  rgba(15, 23, 42, 0.10);
+    --glass-fill:       linear-gradient(145deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.55));
+    --glass-edge:       rgba(255, 255, 255, 0.85);
+    --glass-shadow:     0 10px 30px rgba(30, 41, 99, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    --text-primary:     #0f172a;
+    --text-secondary:   rgba(15, 23, 42, 0.74);
+    --text-muted:       rgba(15, 23, 42, 0.64);
+    --accent-text:      #3f5c00;                /* lime is unreadable on white */
+    --accent-soft:      rgba(132, 204, 22, 0.18);
+    --success:          #0d6b63;
+    --danger:           #c62828;
+    --warning:          #9a5000;
+    --gold:             #7a5c00;
+    --surface-raised:   rgba(255, 255, 255, 0.82);
+    --nav-bg:           rgba(255, 255, 255, 0.62);
+    --overlay-bg:       rgba(15, 23, 42, 0.30);
+    --chevron:          url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27%23111827%27 stroke-opacity=%270.7%27 stroke-width=%272.5%27 stroke-linecap=%27round%27 stroke-linejoin=%27round%27%3E%3Cpath d=%27m6 9 6 6 6-6%27/%3E%3C/svg%3E");
 }
 
 /* ─── 2. RESET & GLOBAL BASE ─────────────────────────────── */
@@ -107,11 +126,25 @@ html {
 
 body {
     font-family: var(--font);
-    background: linear-gradient(160deg, var(--bg-primary) 0%, var(--bg-secondary) 100%);
+    background: var(--bg-primary);
     color: var(--text-primary);
     min-height: 100svh;
     overflow-x: hidden;
     padding-top: env(safe-area-inset-top);
+}
+
+/* Soft court lights behind everything: the glass needs colour to blur */
+body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background:
+        radial-gradient(60vmax 45vmax at 0% 0%,    var(--glow-1), transparent 60%),
+        radial-gradient(55vmax 50vmax at 100% 35%, var(--glow-2), transparent 60%),
+        radial-gradient(50vmax 40vmax at 30% 100%, var(--glow-3), transparent 60%),
+        linear-gradient(160deg, var(--bg-primary) 0%, var(--bg-secondary) 100%);
 }
 
 h1, h2, h3 {
@@ -119,9 +152,9 @@ h1, h2, h3 {
     line-height: 1.2;
 }
 
-h1 { font-size: 20px; }
-h2 { font-size: 18px; }
-h3 { font-size: 16px; }
+h1 { font-size: 1.25rem; }
+h2 { font-size: 1.125rem; }
+h3 { font-size: 1rem; }
 
 input, select, textarea, button {
     font-family: inherit;
@@ -174,6 +207,8 @@ input::placeholder {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;               /* large text: the button moves under the title */
+    gap: 8px 12px;
     margin-bottom: 24px;
     min-height: 44px;
 }
@@ -216,8 +251,8 @@ input::placeholder {
 .nav-item:active { transform: scale(0.88); }
 .nav-item.active { color: var(--accent-text); }
 
-.nav-icon   { font-size: 22px; line-height: 1; }
-.nav-label  { font-size: 10px; font-weight: 600; letter-spacing: 0.4px; }
+.nav-icon   { font-size: 1.375rem; line-height: 1; }
+.nav-label  { font-size: 0.625rem; font-weight: 600; letter-spacing: 0.4px; }
 
 /* ─── 5. CARDS & SECTION CONTAINERS ──────────────────────── */
 .card {
@@ -229,7 +264,7 @@ input::placeholder {
 }
 
 .section-title {
-    font-size: 11px;
+    font-size: 0.6875rem;
     font-weight: 700;
     color: var(--text-muted);
     text-transform: uppercase;
@@ -252,7 +287,7 @@ input::placeholder {
     padding: 12px 20px;
     border-radius: var(--radius-lg);
     font-weight: 700;
-    font-size: 15px;
+    font-size: 0.9375rem;
     cursor: pointer;
     transition: all 0.15s ease;
     touch-action: manipulation;
@@ -278,9 +313,9 @@ input::placeholder {
 .btn-outline:hover { background: var(--bg-glass-hover); }
 
 .btn-success {
-    background: rgba(0, 230, 118, 0.15);
+    background: rgba(45, 212, 191, 0.15);
     color: var(--success);
-    border-color: rgba(0, 230, 118, 0.35);
+    border-color: rgba(45, 212, 191, 0.35);
 }
 .btn-danger {
     background: rgba(255, 82, 82, 0.15);
@@ -292,6 +327,13 @@ input::placeholder {
     color: var(--warning);
     border-color: rgba(255, 152, 0, 0.35);
 }
+/* Secondary action inside a card: lets several cards sit together without a wall of lime */
+.btn-soft {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    border-color: var(--accent-text);
+}
+.btn-soft:hover { background: var(--bg-glass-hover); }
 .btn-ghost {
     background: transparent;
     border-color: transparent;
@@ -300,15 +342,15 @@ input::placeholder {
 }
 .btn-ghost:hover { color: var(--text-primary); }
 
-.btn-sm    { padding: 8px 14px; font-size: 13px; border-radius: var(--radius-md); }
-.btn-lg    { padding: 16px 28px; font-size: 17px; border-radius: var(--radius-xl); }
+.btn-sm    { padding: 8px 14px; font-size: 0.8125rem; border-radius: var(--radius-md); min-height: 44px; }
+.btn-lg    { padding: 16px 28px; font-size: 1.0625rem; border-radius: var(--radius-xl); }
 .btn-block { width: 100%; }
 .btn-icon  { padding: 8px; border-radius: var(--radius-md); min-width: 44px; min-height: 44px; }
 .btn:disabled { opacity: 0.4; cursor: default; transform: none; }
 
 /* ─── 7. FORM CONTROLS & DROPDOWNS ───────────────────────── */
 .form-group  { display: flex; flex-direction: column; gap: 6px; }
-.form-label  { font-size: 13px; font-weight: 600; color: var(--text-secondary); }
+.form-label  { font-size: 0.8125rem; font-weight: 600; color: var(--text-secondary); }
 
 .input, .select {
     width: 100%;
@@ -317,10 +359,20 @@ input::placeholder {
     border: 1.5px solid var(--bg-glass-border);
     border-radius: var(--radius-md);
     color: var(--text-primary);
-    font-size: 15px;
+    font-size: 0.9375rem;
     transition: border-color 0.15s ease;
     appearance: none;
     -webkit-appearance: none;
+}
+/* Dropdowns need a visible arrow, or they read as text fields */
+.select {
+    background-image: var(--chevron);
+    background-repeat: no-repeat;
+    background-position: right 14px center;
+    background-size: 16px;
+    padding-right: 42px;
+    cursor: pointer;
+    text-overflow: ellipsis;
 }
 .input:focus, .select:focus {
     border-color: var(--accent);
@@ -336,17 +388,17 @@ input::placeholder {
     align-items: center;
     padding: 3px 9px;
     border-radius: var(--radius-pill);
-    font-size: 11px;
+    font-size: 0.6875rem;
     font-weight: 700;
     letter-spacing: 0.3px;
     border: 1px solid transparent;
 }
-.badge-success { background: rgba(0, 230, 118, 0.15); color: var(--success); border-color: rgba(0, 230, 118, 0.3); }
+.badge-success { background: rgba(45, 212, 191, 0.15); color: var(--success); border-color: rgba(45, 212, 191, 0.3); }
 .badge-warning { background: rgba(255, 152, 0, 0.15); color: var(--warning); border-color: rgba(255, 152, 0, 0.3); }
 .badge-danger  { background: rgba(255, 82, 82, 0.15); color: var(--danger);  border-color: rgba(255, 82, 82, 0.3); }
 .badge-gold    { background: rgba(255, 215, 0, 0.15); color: var(--gold);    border-color: rgba(255, 215, 0, 0.3); }
 .badge-muted   { background: var(--bg-glass);        color: var(--text-muted); border-color: var(--bg-glass-border); }
-.badge-accent  { background: var(--accent-soft); color: var(--accent-text);  border-color: rgba(204, 255, 0, 0.3); }
+.badge-accent  { background: var(--accent-soft); color: var(--accent-text);  border-color: rgba(200, 255, 77, 0.3); }
 
 /* ─── 9. DATA TABLES (STANDINGS) ─────────────────────────── */
 .table-container {
@@ -356,13 +408,13 @@ input::placeholder {
 .table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 14px;
+    font-size: 0.875rem;
 }
 .table th {
     padding: 10px 12px;
     background: var(--bg-glass);
     color: var(--text-muted);
-    font-size: 11px;
+    font-size: 0.6875rem;
     font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 1px;
@@ -373,7 +425,7 @@ input::placeholder {
     padding: 12px;
     border-bottom: 1px solid var(--bg-glass-border);
     text-align: center;
-    font-size: 14px;
+    font-size: 0.875rem;
 }
 .table tr:last-child td { border-bottom: none; }
 .table tbody tr:hover td { background: var(--bg-glass); }
@@ -397,19 +449,19 @@ input::placeholder {
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 16px;
+    font-size: 1rem;
     font-weight: 800;
     flex-shrink: 0;
 }
 
-.player-item-name    { font-weight: 600; font-size: 15px; }
+.player-item-name    { font-weight: 600; font-size: 0.9375rem; }
 .player-item-info    { flex: 1; }
 .player-item-actions { display: flex; gap: 4px; }
 
 /* ─── 11. SCOREBOARD & SCORING CONTROLS ──────────────────── */
 .scoreboard {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
     margin-bottom: 16px;
 }
@@ -423,6 +475,7 @@ input::placeholder {
     flex-direction: column;
     align-items: center;
     gap: 10px;
+    min-width: 0;
     transition: border-color 0.25s ease, box-shadow 0.25s ease, background 0.25s ease;
 }
 .team-panel.serving { border-color: var(--accent-text); }
@@ -433,7 +486,7 @@ input::placeholder {
 }
 
 .team-name {
-    font-size: 15px;
+    font-size: 0.9375rem;
     font-weight: 700;
     color: var(--text-primary);
     text-align: center;
@@ -445,7 +498,7 @@ input::placeholder {
 }
 
 .serve-chip {
-    font-size: 11px;
+    font-size: 0.6875rem;
     font-weight: 700;
     letter-spacing: 0.3px;
     padding: 3px 10px;
@@ -457,7 +510,7 @@ input::placeholder {
 .team-panel.serving .serve-chip { visibility: visible; }
 
 .score-points {
-    font-size: 64px;
+    font-size: min(4rem, 21vw);    /* grows with text size, but both scores always fit side by side */
     font-weight: 800;
     line-height: 1;
     color: var(--accent-text);
@@ -467,7 +520,7 @@ input::placeholder {
 
 .score-stats {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.5rem), 1fr));
     gap: 6px;
     width: 100%;
 }
@@ -477,15 +530,16 @@ input::placeholder {
     border-radius: var(--radius-md);
     padding: 6px 4px;
     text-align: center;
+    min-width: 0;
 }
 .score-stat-value {
-    font-size: 20px;
+    font-size: 1.25rem;
     font-weight: 800;
     line-height: 1.1;
     font-variant-numeric: tabular-nums;
 }
 .score-stat-label {
-    font-size: 10px;
+    font-size: 0.625rem;
     font-weight: 700;
     color: var(--text-muted);
     text-transform: uppercase;
@@ -499,7 +553,7 @@ input::placeholder {
     color: var(--text-on-accent);
     border: none;
     border-radius: var(--radius-lg);
-    font-size: 18px;
+    font-size: 1.125rem;
     font-weight: 800;
     cursor: pointer;
     transition: transform 0.12s ease, background 0.12s ease;
@@ -524,7 +578,7 @@ input::placeholder {
     border: 1px solid var(--bg-glass-border);
     border-radius: var(--radius-sm);
     padding: 3px 9px;
-    font-size: 13px;
+    font-size: 0.8125rem;
     font-weight: 600;
     color: var(--text-secondary);
 }
@@ -535,7 +589,7 @@ input::placeholder {
     background: var(--accent-soft);
     border: 1px solid var(--accent-text);
     border-radius: var(--radius-lg);
-    font-size: 18px;
+    font-size: 1.125rem;
     color: var(--accent-text);
     margin-bottom: 16px;
     font-weight: 800;
@@ -560,13 +614,13 @@ input::placeholder {
     text-align: center;
     border: 1px solid;
 }
-.court-card.available   { background: rgba(0, 230, 118, 0.08); border-color: rgba(0, 230, 118, 0.3); }
-.court-card.in_use      { background: rgba(204, 255, 0, 0.08); border-color: rgba(204, 255, 0, 0.3); }
+.court-card.available   { background: rgba(45, 212, 191, 0.08); border-color: rgba(45, 212, 191, 0.3); }
+.court-card.in_use      { background: rgba(200, 255, 77, 0.08); border-color: rgba(200, 255, 77, 0.3); }
 .court-card.maintenance { background: rgba(255, 82, 82, 0.08); border-color: rgba(255, 82, 82, 0.3); }
 
-.court-card-icon   { font-size: 22px; margin-bottom: 4px; }
-.court-card-name   { font-size: 13px; font-weight: 700; }
-.court-card-status { font-size: 10px; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 2px; color: var(--text-muted); }
+.court-card-icon   { font-size: 1.375rem; margin-bottom: 4px; }
+.court-card-name   { font-size: 0.8125rem; font-weight: 700; }
+.court-card-status { font-size: 0.625rem; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 2px; color: var(--text-muted); }
 
 .match-card {
     background: var(--bg-glass);
@@ -578,9 +632,9 @@ input::placeholder {
 }
 .match-card-meta    { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .match-card-teams   { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.match-card-team    { flex: 1; font-size: 13px; font-weight: 600; }
+.match-card-team    { flex: 1; font-size: 0.8125rem; font-weight: 600; }
 .match-card-team.right { text-align: right; }
-.match-card-score   { padding: 4px 10px; font-size: 15px; font-weight: 800; color: var(--accent-text); white-space: nowrap; }
+.match-card-score   { padding: 4px 10px; font-size: 0.9375rem; font-weight: 800; color: var(--accent-text); white-space: nowrap; }
 .match-card-actions { display: flex; gap: 6px; margin-top: 8px; }
 .match-card-actions .btn { flex: 1; }
 
@@ -617,8 +671,8 @@ input::placeholder {
 }
 .modal-overlay.visible .modal { transform: translateY(0); }
 
-.modal-title   { font-size: 18px; margin-bottom: 8px; }
-.modal-message { color: var(--text-secondary); font-size: 14px; margin-bottom: 20px; }
+.modal-title   { font-size: 1.125rem; margin-bottom: 8px; }
+.modal-message { color: var(--text-secondary); font-size: 0.875rem; margin-bottom: 20px; }
 .modal-actions { display: flex; gap: 10px; }
 .modal-actions .btn { flex: 1; }
 
@@ -632,7 +686,7 @@ input::placeholder {
     border: 1px solid var(--bg-glass-border);
     border-radius: var(--radius-lg);
     padding: 10px 20px;
-    font-size: 14px;
+    font-size: 0.875rem;
     font-weight: 600;
     z-index: var(--z-toast);
     width: max-content;
@@ -653,9 +707,9 @@ input::placeholder {
     align-items: center;
     gap: 12px;
 }
-.empty-state-icon  { font-size: 48px; }
-.empty-state-title { font-size: 18px; font-weight: 700; }
-.empty-state-text  { font-size: 14px; color: var(--text-muted); max-width: 260px; text-align: center; }
+.empty-state-icon  { font-size: 3rem; }
+.empty-state-title { font-size: 1.125rem; font-weight: 700; }
+.empty-state-text  { font-size: 0.875rem; color: var(--text-muted); max-width: 260px; text-align: center; }
 
 /* Segmented control (tabs inside a page) */
 .segmented {
@@ -670,9 +724,9 @@ input::placeholder {
     margin-bottom: 16px;
 }
 .segmented button {
-    min-height: 40px;
+    min-height: 44px;
     border-radius: var(--radius-md);
-    font-size: 14px;
+    font-size: 0.875rem;
     font-weight: 700;
     color: var(--text-muted);
     cursor: pointer;
@@ -699,28 +753,28 @@ input::placeholder {
     transition: background 0.15s ease;
 }
 .resume-card:hover { background: var(--bg-glass-hover); }
-.resume-card-icon  { font-size: 26px; flex-shrink: 0; }
+.resume-card-icon  { font-size: 1.625rem; flex-shrink: 0; }
 .resume-card-body  { flex: 1; min-width: 0; }
 .resume-card-kicker {
-    font-size: 11px;
+    font-size: 0.6875rem;
     font-weight: 700;
     letter-spacing: 1px;
     text-transform: uppercase;
     color: var(--accent-text);
 }
 .resume-card-title {
-    font-size: 16px;
+    font-size: 1rem;
     font-weight: 700;
     margin-top: 2px;
     line-height: 1.3;
     overflow-wrap: anywhere;
 }
-.resume-card-meta  { font-size: 13px; color: var(--text-muted); margin-top: 2px; }
+.resume-card-meta  { font-size: 0.8125rem; color: var(--text-muted); margin-top: 2px; }
 .resume-card-meta span, .nowrap { white-space: nowrap; }
-.resume-card-go    { font-size: 14px; font-weight: 700; color: var(--accent-text); flex-shrink: 0; }
+.resume-card-go    { font-size: 0.875rem; font-weight: 700; color: var(--accent-text); flex-shrink: 0; }
 
 .hint {
-    font-size: 13px;
+    font-size: 0.8125rem;
     color: var(--text-muted);
     margin-top: 8px;
 }
@@ -733,6 +787,280 @@ input::placeholder {
     overflow: hidden;
     clip: rect(0 0 0 0);
     white-space: nowrap;
+}
+
+/* Inline SVG icons (single colour, follow the text colour) */
+.icon {
+    width: 1.2em;
+    height: 1.2em;
+    flex-shrink: 0;
+    vertical-align: -0.2em;
+}
+.nav-icon .icon { width: 24px; height: 24px; }
+.page-header h1 { display: flex; align-items: center; gap: 10px; }
+.page-header h1 .icon { color: var(--accent-text); }
+
+/* Large icon for empty states */
+.empty-icon {
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.empty-icon .icon { width: 30px; height: 30px; }
+
+/* Toggle chips (choose players) */
+.chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 8px 14px;
+    border-radius: var(--radius-pill);
+    border: 1.5px solid var(--bg-glass-border);
+    background: var(--bg-glass);
+    color: var(--text-secondary);
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.chip[aria-pressed="true"], .chip:has(input:checked) {
+    background: var(--accent-soft);
+    border-color: var(--accent-text);
+    color: var(--text-primary);
+}
+.chip input { position: absolute; opacity: 0; pointer-events: none; }
+.chip:has(input:focus-visible) { outline: 2px solid var(--success); outline-offset: 2px; }
+.chip-check { color: var(--accent-text); font-weight: 800; }
+.chip[disabled] { opacity: 0.4; cursor: default; }
+
+/* Change-ends reminder: sits in the badge row so the score buttons never move */
+.notice-badge { gap: 4px; border: 1px solid var(--warning); }
+.notice-badge .icon { width: 1em; height: 1em; }
+
+/* Final podium */
+.podium {
+    display: grid;
+    grid-template-columns: 1fr 1.15fr 1fr;
+    align-items: end;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+.podium-place {
+    background: var(--bg-glass);
+    border: 1px solid var(--bg-glass-border);
+    border-radius: var(--radius-lg);
+    padding: 12px 8px;
+    text-align: center;
+}
+.podium-place.first {
+    border-color: var(--accent-text);
+    background: var(--accent-soft);
+    padding-top: 20px;
+    padding-bottom: 20px;
+}
+.podium-medal { font-size: 1.75rem; line-height: 1; }
+.podium-name  { font-weight: 800; font-size: 0.875rem; margin-top: 6px; overflow-wrap: anywhere; }
+.podium-pts   { font-size: 0.8125rem; color: var(--text-muted); margin-top: 2px; }
+
+/* Match cards side by side when there is room */
+.match-grid { display: grid; gap: 8px; }
+.match-grid .match-card { margin-bottom: 0; }
+
+
+/* Score entry rows (tournament result dialog) */
+.score-entry {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--bg-glass-border);
+}
+.score-entry:last-of-type { border-bottom: none; }
+.score-entry-name {
+    flex: 1;
+    min-width: 0;
+    font-weight: 700;
+    font-size: 0.9375rem;
+    overflow-wrap: anywhere;
+}
+.score-entry-controls { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.score-entry-controls .btn-icon { font-size: 1.25rem; font-weight: 700; }
+.score-entry-input {
+    width: 64px;
+    font-size: 1.625rem;
+    font-weight: 800;
+    text-align: center;
+    padding: 8px 4px;
+    -moz-appearance: textfield;
+}
+.score-entry-input::-webkit-outer-spin-button,
+.score-entry-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.resume-card-icon .icon, .court-card-icon .icon { width: 26px; height: 26px; color: var(--accent-text); }
+.court-card.available .court-card-icon .icon { color: var(--success); }
+.court-card.maintenance .court-card-icon .icon { color: var(--text-muted); }
+.btn .icon { width: 1.15em; height: 1.15em; }
+.btn-icon .icon { width: 20px; height: 20px; }
+
+/* Player stats */
+.leader-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 64px;
+    padding: 10px 0;
+    background: none;
+    border: none;
+    border-bottom: 1px solid var(--bg-glass-border);
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.leader-row:last-child { border-bottom: none; }
+.leader-row > .icon    { color: var(--text-muted); width: 18px; height: 18px; }
+.leader-rank  { width: 22px; text-align: center; font-weight: 800; color: var(--text-muted); flex-shrink: 0; }
+.leader-main  { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.leader-name  { font-weight: 700; overflow-wrap: anywhere; }
+.leader-meta  { font-size: 0.8125rem; color: var(--text-muted); }
+.leader-rate  { font-size: 1.125rem; font-weight: 800; color: var(--accent-text); font-variant-numeric: tabular-nums; }
+.rate-bar {
+    display: block;
+    height: 4px;
+    border-radius: 4px;
+    background: var(--bg-glass-border);
+    overflow: hidden;
+}
+.rate-bar > span { display: block; height: 100%; background: var(--accent-text); border-radius: 4px; }
+
+.stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.stat-tile {
+    background: var(--bg-glass);
+    border: 1px solid var(--bg-glass-border);
+    border-radius: var(--radius-md);
+    padding: 10px 4px;
+    text-align: center;
+    min-width: 0;
+}
+.stat-tile-value { font-size: 1.25rem; font-weight: 800; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.stat-tile-label { font-size: 0.6875rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-top: 2px; }
+
+.form-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.form-chip {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    font-size: 0.8125rem;
+    border: 1px solid transparent;
+}
+.form-chip.W { background: rgba(45, 212, 191, 0.15); color: var(--success); border-color: rgba(45, 212, 191, 0.35); }
+.form-chip.L { background: rgba(255, 82, 82, 0.15);  color: var(--danger);  border-color: rgba(255, 82, 82, 0.35); }
+.form-chip.D { background: var(--bg-glass);           color: var(--text-muted); border-color: var(--bg-glass-border); }
+
+.duo {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--bg-glass-border);
+    font-size: 0.875rem;
+}
+.duo:last-child { border-bottom: none; }
+
+/* ─── GLASS SURFACES ─────────────────────────────────────
+   Top-level panels are frosted glass over the court lights.
+   Nested parts (inputs, stat boxes, chips) only use a light tint,
+   so the blur stays cheap on phones. */
+.card, .team-panel, .match-card, .resume-card, .segmented, .podium-place, .court-card {
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--glass-shadow);
+}
+.card, .team-panel, .match-card, .resume-card, .segmented, .podium-place {
+    background: var(--glass-fill);
+}
+.card, .team-panel, .match-card, .segmented, .podium-place {
+    border-color: var(--glass-edge);
+}
+.resume-card:hover { background: var(--bg-glass-hover); }
+
+/* The serving pair glows softly; the winner glows more */
+.team-panel.serving {
+    box-shadow: 0 0 32px -8px var(--accent-glow), var(--glass-shadow);
+}
+.team-panel.winner {
+    background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--glass-fill);
+    box-shadow: 0 0 40px -6px var(--accent-glow), var(--glass-shadow);
+}
+
+.bottom-nav {
+    background: var(--nav-bg);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-top-color: var(--glass-edge);
+    box-shadow: 0 -10px 30px rgba(2, 6, 23, 0.18);
+}
+
+.modal, .toast {
+    background: var(--surface-raised);
+    -webkit-backdrop-filter: blur(28px) saturate(170%);
+    backdrop-filter: blur(28px) saturate(170%);
+    border-color: var(--glass-edge);
+}
+.modal { box-shadow: 0 24px 70px rgba(2, 6, 23, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.10); }
+
+/* Lime actions get a small lift so they read as the thing to press */
+.btn-primary, .btn-score-add, .segmented button[aria-selected="true"] {
+    box-shadow: 0 8px 22px -10px var(--accent-glow), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.btn-score-add:active { box-shadow: none; }
+
+/* Without blur support, or when the user asks for less transparency: solid panels */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    :root                { --glass-fill: rgba(17, 24, 52, 0.94); --surface-raised: #141b3a; --nav-bg: #0b1128; }
+    [data-theme="light"] { --glass-fill: rgba(255, 255, 255, 0.95); --surface-raised: #ffffff; --nav-bg: #ffffff; }
+}
+@media (prefers-reduced-transparency: reduce) {
+    :root                { --glass-fill: rgba(17, 24, 52, 0.94); --surface-raised: #141b3a; --nav-bg: #0b1128; }
+    [data-theme="light"] { --glass-fill: rgba(255, 255, 255, 0.95); --surface-raised: #ffffff; --nav-bg: #ffffff; }
+}
+
+/* ─── 15. TABLET & DESKTOP ───────────────────────────────── */
+@media (min-width: 768px) {
+    .app, .bottom-nav { max-width: 760px; }
+    .page { padding: 28px 32px calc(var(--nav-height) + var(--safe-bottom) + 40px); }
+
+    /* A tablet on a stand works as a courtside scoreboard */
+    .team-name      { font-size: 1.375rem; min-height: 56px; }
+    .serve-chip     { font-size: 0.875rem; padding: 4px 14px; }
+    .score-points   { font-size: min(8rem, 16vw); }
+    .score-stat-value { font-size: 1.875rem; }
+    .score-stat-label { font-size: 0.75rem; }
+    .btn-score-add  { min-height: 110px; font-size: 1.5rem; }
+    .scoreboard     { gap: 16px; }
+
+    .match-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .podium-name { font-size: 1.0625rem; }
 }
 
 /* ─── 14. UTILITIES & ANIMATIONS ─────────────────────────── */

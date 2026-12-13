@@ -35,6 +35,7 @@ const LS = {
     PLAYERS:    'pt_players',
     MATCH_LOG:  'pt_match_log',
     TOURNAMENT: 'pt_tournament',
+    ARCHIVE:    'pt_tournament_archive',   // finished tournaments, kept for player stats
 };
 
 
@@ -118,6 +119,7 @@ function esc(value) {
 function scorePoint(team) {
     if (matchState.status !== 'active') return;
     saveSnapshot();
+    changeEndsNotice = false;
 
     if (matchState.tiebreakMode) {
         scoreTbPoint(team);
@@ -275,10 +277,14 @@ function rotateService() {
     matchState.serverTeam = matchState.serverTeam === 'A' ? 'B' : 'A';
 }
 
+// Shown on the scoreboard until the next point, so scoring never has to stop
+let changeEndsNotice = false;
+
 function checkChangeEnds(totalGames) {
     if (totalGames % 2 === 1) {
+        changeEndsNotice = true;
         haptic([50, 30, 50, 30, 50]);
-        showModal('🔄 Change Ends!', 'Players switch sides. Ready to continue?', 'Ready ✓', false, false);
+        showToast('Change ends', 'warning', 2500);
     }
 }
 
@@ -303,8 +309,8 @@ function getDeuceBadge(s) {
     if (!n) return '';
     if (isDecidingPoint(s)) {
         return getDeuceMode(s.config) === 'star'
-            ? '<span class="badge badge-gold" title="Receiving pair chooses the side to receive from">⭐ Star Point</span>'
-            : '<span class="badge badge-gold">👑 Golden Point</span>';
+            ? '<span class="badge badge-gold" title="Receiving pair chooses the side to receive from">Star Point</span>'
+            : '<span class="badge badge-gold">Golden Point</span>';
     }
     return `<span class="badge badge-muted">Deuce${n > 1 ? ' ' + n : ''}</span>`;
 }
@@ -324,8 +330,9 @@ function undo() {
         return;
     }
     matchState = matchHistory.pop();
+    changeEndsNotice = false;
     haptic(40);
-    showToast('↩ Undone');
+    showToast('Point undone');
     renderMatchPage();
     saveMatch();
 }
@@ -393,6 +400,7 @@ function clearMatchLog() {
 function startNewMatch(cfg = {}) {
     matchState   = createEmptyMatch();
     matchHistory = [];
+    changeEndsNotice = false;
     Object.assign(matchState.config, {
         teamA:         cfg.teamA         || 'Team A',
         teamB:         cfg.teamB         || 'Team B',
@@ -904,6 +912,7 @@ function checkTournamentFinished() {
 
     if (T.plateBracket.every(m => m.status === 'completed')) {
         T.status = 'finished';
+        tournamentTab = 'standings';   // open on the final results
         showToast('🏆 Tournament complete!', 'success', 3000);
         showConfetti();
     } else {
@@ -911,12 +920,14 @@ function checkTournamentFinished() {
     }
 }
 
+function compareStandings(a, b) {
+    if (b.points    !== a.points)    return b.points    - a.points;
+    if (b.pointDiff !== a.pointDiff) return b.pointDiff - a.pointDiff;
+    return (b.wins || 0) - (a.wins || 0);
+}
+
 function getTournamentStandings() {
-    return [...T.players].sort((a, b) => {
-        if (b.points    !== a.points)    return b.points    - a.points;
-        if (b.pointDiff !== a.pointDiff) return b.pointDiff - a.pointDiff;
-        return (b.wins || 0) - (a.wins || 0);
-    });
+    return [...T.players].sort(compareStandings);
 }
 
 function createAndStartTournament(cfg) {
@@ -934,7 +945,10 @@ function createAndStartTournament(cfg) {
         plateBracket:   cfg.plateBracket   !== false,
     });
 
-    T.players = getPlayers().map(p => ({ ...p, points: 0, wins: 0, losses: 0, pointDiff: 0 }));
+    const chosen = cfg.playerIds ? new Set(cfg.playerIds) : null;
+    T.players = getPlayers()
+        .filter(p => !chosen || chosen.has(p.id))
+        .map(p => ({ ...p, points: 0, wins: 0, losses: 0, draws: 0, pointDiff: 0 }));
 
     if (T.players.length < 4) {
         showToast('Need at least 4 players!', 'warning');
@@ -967,16 +981,60 @@ function saveTournament() {
     try {
         localStorage.setItem(LS.TOURNAMENT, JSON.stringify(T));
     } catch (e) {}
+    // A finished tournament (also after a score edit) is kept for player stats
+    if (T.id && T.status === 'finished') archiveTournament();
 }
 
 function loadTournament() {
     try {
         const d = JSON.parse(localStorage.getItem(LS.TOURNAMENT) || 'null');
         if (d) T = d;
+        if (T.id && T.status === 'finished') archiveTournament();
         return !!d;
     } catch (e) {
         return false;
     }
+}
+
+/* ── 7.1 Tournament archive (for player stats) ───────────── */
+function getArchive() {
+    try { return JSON.parse(localStorage.getItem(LS.ARCHIVE) || '[]'); }
+    catch (e) { return []; }
+}
+
+function saveArchive(list) {
+    try { localStorage.setItem(LS.ARCHIVE, JSON.stringify(list)); } catch (e) {}
+}
+
+/** A compact copy of a tournament: only what the stats need. */
+function summarizeTournament(t) {
+    const finished = t.status === 'finished';
+    return {
+        id:       t.id,
+        name:     t.name,
+        format:   t.format,
+        date:     t.createdAt,
+        finished,
+        players:  t.players.map(p => ({ id: p.id, name: p.name })),
+        ranking:  finished ? [...t.players].sort(compareStandings).map(p => p.id) : [],
+        matches:  [...t.matches, ...t.plateBracket]
+            .filter(m => m.status === 'completed')
+            .map(m => ({
+                teamA: m.teamA, teamB: m.teamB,
+                scoreA: m.scoreA, scoreB: m.scoreB,
+                winnerId: m.winnerId, at: m.completedAt,
+            })),
+    };
+}
+
+/** Adds the current tournament to the archive, or updates it there. */
+function archiveTournament() {
+    if (T.excludeFromStats) return;            // stats were cleared after it finished
+    const list  = getArchive();
+    const entry = summarizeTournament(T);
+    const i     = list.findIndex(t => t.id === entry.id);
+    if (i >= 0) list[i] = entry; else list.push(entry);
+    saveArchive(list);
 }
 
 
@@ -990,6 +1048,7 @@ function renderHomePage() {
     if (!el) return;
 
     const hasTournament = T.status === 'active' && T.id;
+    const doneTournament = T.status === 'finished' && T.id;
     const hasLiveMatch  = matchState.status === 'active';
     const log = getMatchLog();
     const s   = matchState;
@@ -1000,7 +1059,7 @@ function renderHomePage() {
         const pts = getPointLabels();
         resume += `
         <button class="resume-card" onclick="navigateTo('match')">
-            <span class="resume-card-icon">⚡</span>
+            <span class="resume-card-icon">${icon('bolt')}</span>
             <span class="resume-card-body">
                 <span class="resume-card-kicker">Live match</span>
                 <span class="resume-card-title" style="display:block;">${esc(s.config.teamA)} vs ${esc(s.config.teamB)}</span>
@@ -1016,7 +1075,7 @@ function renderHomePage() {
             .filter(m => m.status === 'in_progress').length;
         resume += `
         <button class="resume-card" onclick="navigateTo('standings')">
-            <span class="resume-card-icon">🏆</span>
+            <span class="resume-card-icon">${icon('trophy')}</span>
             <span class="resume-card-body">
                 <span class="resume-card-kicker">Tournament · Round ${T.currentRound}/${T.totalRounds}</span>
                 <span class="resume-card-title" style="display:block;">${esc(T.name)}</span>
@@ -1028,22 +1087,39 @@ function renderHomePage() {
         </button>`;
     }
 
+    // A finished tournament stays one tap away until it is cleared
+    let lastResults = '';
+    if (doneTournament) {
+        const champ = getTournamentStandings()[0];
+        lastResults = `
+        <button class="resume-card" style="border-color:var(--bg-glass-border);" onclick="tournamentTab='standings'; navigateTo('standings');">
+            <span class="resume-card-icon">${icon('trophy')}</span>
+            <span class="resume-card-body">
+                <span class="resume-card-kicker">Tournament finished</span>
+                <span class="resume-card-title" style="display:block;">${esc(T.name)}</span>
+                <span class="resume-card-meta" style="display:block;">Winner: ${esc(champ?.name || '—')} · ${champ?.points || 0} pts</span>
+            </span>
+            <span class="resume-card-go">Results →</span>
+        </button>`;
+    }
+
     el.innerHTML = `
         ${resume ? `<div class="section-title">In progress</div>${resume}` : `
         <div class="empty-state" style="padding:16px 20px 28px;">
-            <div class="empty-state-icon">🎾</div>
-            <div class="empty-state-title">Ready to play?</div>
+            <div class="empty-state-title" style="font-size:1.375rem;">Ready to play?</div>
             <div class="empty-state-text">Score a single match, or run an Americano or Mexicano tournament.</div>
         </div>`}
 
         <div class="flex flex-col gap-sm" style="margin-top:${resume ? '20px' : '0'};">
             <button class="btn btn-primary btn-lg btn-block" onclick="showMatchSetup()">
-                ⚡ Quick Match
+                ${icon('bolt')} Quick match
             </button>
             <button class="btn btn-outline btn-lg btn-block" onclick="showTournamentSetup()">
-                🏆 New Tournament
+                ${icon('trophy')} New tournament
             </button>
         </div>
+
+        ${lastResults ? `<div class="section-title" style="margin-top:28px;">Last tournament</div>${lastResults}` : ''}
 
         ${log.length ? `
         <div style="margin-top:28px;">
@@ -1063,13 +1139,13 @@ let homeShowAllLog = false;
 function renderLogCards(log) {
     return log.map(m => `
         <div class="card" style="margin-bottom:8px;">
-            <div style="font-size:14px;font-weight:600;">${esc(m.teamA)} vs ${esc(m.teamB)}</div>
-            <div style="font-size:13px;margin-top:4px;">
+            <div style="font-size:0.875rem;font-weight:600;">${esc(m.teamA)} vs ${esc(m.teamB)}</div>
+            <div style="font-size:0.8125rem;margin-top:4px;">
                 ${m.winner
                     ? `🏆 <strong class="text-accent">${esc(m.winner)}</strong> won`
                     : `<span class="text-muted">Ended with no winner</span>`}
             </div>
-            <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">
+            <div style="font-size:0.75rem;color:var(--text-muted);margin-top:2px;">
                 ${(m.setHistory || []).map(formatSet).join(', ') || '—'} &bull;
                 ${new Date(m.date).toLocaleDateString('en-GB')}
             </div>
@@ -1085,7 +1161,7 @@ function renderMatchHistorySection() {
             <div class="section-title">Match History</div>
             ${renderLogCards(log)}
             <button class="btn btn-ghost btn-sm btn-block" style="margin-top:8px;" onclick="confirmClearLog()">
-                🗑 Clear History
+                ${icon('trash')} Clear history
             </button>
         </div>`;
 }
@@ -1100,10 +1176,10 @@ function renderMatchPage() {
     if (s.status === 'idle') {
         el.innerHTML = `
             <div class="empty-state">
-                <div class="empty-state-icon">⚡</div>
-                <div class="empty-state-title">No Active Match</div>
-                <div class="empty-state-text">Start a quick match to begin scoring.</div>
-                <button class="btn btn-primary btn-lg" onclick="showMatchSetup()">+ New Match</button>
+                <div class="empty-icon">${icon('bolt')}</div>
+                <div class="empty-state-title">No match in progress</div>
+                <div class="empty-state-text">Start a quick match to keep score point by point.</div>
+                <button class="btn btn-primary btn-lg" onclick="showMatchSetup()">${icon('plus')} New match</button>
             </div>
             ${renderMatchHistorySection()}`;
         return;
@@ -1115,14 +1191,15 @@ function renderMatchPage() {
     const setHist = s.setHistory.map(h => `<span class="set-badge">${formatSet(h)}</span>`).join('');
 
     let modeBadge = '';
-    if (s.tiebreakMode === 'tiebreak')      modeBadge = '<span class="badge badge-warning">⚡ Tiebreak</span>';
-    if (s.tiebreakMode === 'supertiebreak') modeBadge = '<span class="badge badge-danger">🔥 Super TB</span>';
+    if (s.tiebreakMode === 'tiebreak')      modeBadge = '<span class="badge badge-warning">Tiebreak</span>';
+    if (s.tiebreakMode === 'supertiebreak') modeBadge = '<span class="badge badge-danger">Super tiebreak</span>';
     if (!s.tiebreakMode) modeBadge = getDeuceBadge(s);
 
     const isFinished = s.status === 'finished';
 
     el.innerHTML = `
         <div class="set-history">
+            ${changeEndsNotice && !isFinished ? `<span class="badge badge-warning notice-badge">${icon('swap')} Change ends</span>` : ''}
             ${setHist}${modeBadge}
             ${!isFinished && !modeBadge ? `<span class="badge badge-muted">${DEUCE_MODES[getDeuceMode(s.config)].label}</span>` : ''}
         </div>
@@ -1139,14 +1216,14 @@ function renderMatchPage() {
 
         <div class="match-actions">
             ${!isFinished ? `
-            <button class="btn btn-outline" onclick="undo()" ${canUndo() ? '' : 'disabled'}>↩ Undo last point</button>
+            <button class="btn btn-outline" onclick="undo()" ${canUndo() ? '' : 'disabled'}>${icon('undo')} Undo point</button>
             <button class="btn btn-danger" onclick="confirmFinishMatch()">End match</button>
             ` : `
-            <button class="btn btn-primary btn-block" onclick="showMatchSetup()">+ New Match</button>
+            <button class="btn btn-primary btn-block" onclick="showMatchSetup()">${icon('plus')} New match</button>
             `}
         </div>
         ${isFinished ? `
-        <div style="text-align:center;font-size:12px;color:var(--text-muted);margin-top:8px;">✓ Saved to match history</div>
+        <div style="text-align:center;font-size:0.75rem;color:var(--text-muted);margin-top:8px;">✓ Saved to match history</div>
         ${renderMatchHistorySection()}` : ''}
     `;
 }
@@ -1168,7 +1245,7 @@ function renderTeamPanel(team, pointLabel) {
     return `
         <div class="${classes}">
             <div class="team-name">${esc(name)}</div>
-            <span class="serve-chip">🎾 Serving</span>
+            <span class="serve-chip">Serving</span>
             <div class="score-points" aria-label="${esc(name)} points: ${esc(pointLabel)}">${esc(pointLabel)}</div>
             <div class="score-stats">
                 <div class="score-stat">
@@ -1193,12 +1270,17 @@ function renderTournamentPage() {
     if (!el) return;
 
     if (!T.id || T.status === 'setup') {
+        const enough = getPlayers().length >= 4;
         el.innerHTML = `
             <div class="empty-state">
-                <div class="empty-state-icon">🏆</div>
+                <div class="empty-icon">${icon('trophy')}</div>
                 <div class="empty-state-title">No tournament yet</div>
-                <div class="empty-state-text">Add at least 4 players, then start an Americano or Mexicano tournament.</div>
-                <button class="btn btn-primary" onclick="showTournamentSetup()">+ New Tournament</button>
+                <div class="empty-state-text">${enough
+                    ? 'Start an Americano or Mexicano tournament with your players.'
+                    : 'Add at least 4 players, then start an Americano or Mexicano tournament.'}</div>
+                ${enough
+                    ? `<button class="btn btn-primary btn-lg" onclick="showTournamentSetup()">${icon('plus')} New tournament</button>`
+                    : `<button class="btn btn-primary btn-lg" onclick="navigateTo('setup'); document.getElementById('new-name-input')?.focus();">${icon('users')} Add players</button>`}
             </div>`;
         return;
     }
@@ -1222,7 +1304,7 @@ function renderTournamentPage() {
     el.innerHTML = `
         <!-- Header -->
         <div class="card" style="margin-bottom:16px;">
-            <div style="font-size:18px;font-weight:800;overflow-wrap:anywhere;">${esc(T.name)}</div>
+            <div style="font-size:1.125rem;font-weight:800;overflow-wrap:anywhere;">${esc(T.name)}</div>
             <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                 <span class="badge badge-accent">${T.format === 'mexicano' ? 'Mexicano' : 'Americano'}</span>
                 <span class="badge badge-muted">Round ${T.currentRound}/${T.totalRounds}</span>
@@ -1231,7 +1313,7 @@ function renderTournamentPage() {
                     : `<span class="badge ${ci.available ? 'badge-success' : 'badge-muted'}">${ci.available}/${ci.all.length} courts free</span>`}
             </div>
             ${champion ? `
-            <div style="margin-top:12px;font-size:15px;font-weight:700;">
+            <div style="margin-top:12px;font-size:0.9375rem;font-weight:700;">
                 🥇 Winner: <span class="text-accent">${esc(champion.name)}</span> · ${champion.points || 0} pts
             </div>` : ''}
         </div>
@@ -1258,10 +1340,10 @@ let tournamentTab = 'matches';
 function renderTournamentMatchCard(m, isPlate = false) {
     const court = m.courtName || (m.courtId ? T.courts.find(c => c.id === m.courtId)?.name : '') || 'No court yet';
     const statusBadge = m.status === 'in_progress'
-        ? '<span class="badge badge-success">▶ On court</span>'
+        ? '<span class="badge badge-success">On court</span>'
         : m.status === 'completed'
-        ? '<span class="badge badge-muted">✓ Done</span>'
-        : '<span class="badge badge-warning">⏳ Waiting for court</span>';
+        ? '<span class="badge badge-muted">Done</span>'
+        : '<span class="badge badge-warning">Waiting for court</span>';
     return `
         <div class="match-card" ${isPlate ? 'style="border-color:rgba(255,152,0,0.35);"' : ''}>
             <div class="match-card-meta">
@@ -1280,9 +1362,9 @@ function renderTournamentMatchCard(m, isPlate = false) {
                 </div>
             </div>
             <div class="match-card-actions">
-                ${m.status === 'pending' ? `<button class="btn btn-outline btn-sm" onclick="assignCourt('${m.id}');renderTournamentPage();">🎾 Assign court</button>` : ''}
-                ${m.status === 'in_progress' ? `<button class="btn btn-primary btn-sm" onclick="showRecordResult('${m.id}')">Enter score</button>` : ''}
-                ${m.status === 'completed' ? `<button class="btn btn-ghost btn-sm" onclick="showRecordResult('${m.id}')">✏️ Edit score</button>` : ''}
+                ${m.status === 'pending' ? `<button class="btn btn-outline btn-sm" onclick="assignCourt('${m.id}');renderTournamentPage();">${icon('court')} Assign court</button>` : ''}
+                ${m.status === 'in_progress' ? `<button class="btn btn-soft btn-sm" onclick="showRecordResult('${m.id}')">Enter score</button>` : ''}
+                ${m.status === 'completed' ? `<button class="btn btn-ghost btn-sm" onclick="showRecordResult('${m.id}')">${icon('edit')} Edit score</button>` : ''}
             </div>
         </div>`;
 }
@@ -1292,38 +1374,61 @@ function renderMatchesTab() {
     const resting    = getRestingPlayers(T.currentRound);
     const ci         = getCourtsInfo();
     const plates     = T.plateBracket.filter(m => m.status !== 'completed' || T.status === 'finished');
+    const finished   = T.status === 'finished';
 
     return `
-        <div class="section-title">Round ${T.currentRound} of ${T.totalRounds}</div>
-        ${resting.length ? `
-        <div class="card" style="margin-bottom:10px;padding:10px 12px;font-size:13px;">
-            😴 <strong>Resting this round:</strong> ${resting.map(p => esc(p.name)).join(', ')}
+        ${finished ? `
+        <div class="card" style="margin-bottom:16px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <span style="font-size:0.875rem;">All matches are played.</span>
+            <button class="btn btn-soft btn-sm" onclick="tournamentTab='standings'; renderTournamentPage();">Final standings</button>
         </div>` : ''}
-        ${curMatches.map(m => renderTournamentMatchCard(m)).join('')}
+        <div class="section-title">${finished ? 'Last round' : `Round ${T.currentRound} of ${T.totalRounds}`}</div>
+        ${resting.length && !finished ? `
+        <div class="card" style="margin-bottom:10px;padding:10px 12px;font-size:0.8125rem;">
+            <strong>Resting this round:</strong> ${resting.map(p => esc(p.name)).join(', ')}
+        </div>` : ''}
+        <div class="match-grid">${curMatches.map(m => renderTournamentMatchCard(m)).join('')}</div>
 
         ${plates.length ? `
         <div style="margin-top:20px;">
-            <div class="section-title">🏅 Consolation Bracket</div>
-            ${plates.map(m => renderTournamentMatchCard(m, true)).join('')}
+            <div class="section-title">Consolation bracket</div>
+            <div class="match-grid">${plates.map(m => renderTournamentMatchCard(m, true)).join('')}</div>
         </div>` : ''}
 
+        ${finished ? '' : `
         <div style="margin-top:20px;">
             <div class="section-title">Courts</div>
             <div class="court-grid">
                 ${ci.all.map(c => `
                 <div class="court-card ${c.status}">
-                    <div class="court-card-icon">${c.status === 'available' ? '✅' : c.status === 'in_use' ? '🎾' : '🔧'}</div>
+                    <div class="court-card-icon">${icon('court')}</div>
                     <div class="court-card-name">${c.name}</div>
                     <div class="court-card-status">${c.status === 'available' ? 'Free' : c.status === 'in_use' ? 'In use' : 'Maintenance'}</div>
                 </div>`).join('')}
             </div>
-        </div>`;
+        </div>`}`;
 }
 
 function renderStandingsTab() {
     const standings = getTournamentStandings();
     const hasDraws  = standings.some(p => p.draws > 0);
+    const finished  = T.status === 'finished';
+    const top       = standings.slice(0, 3);
+    // Podium order on screen: 2nd, 1st, 3rd
+    const podium    = finished && top.length === 3 ? `
+        <div class="podium" aria-label="Final podium">
+            ${[[top[1], 2, '🥈'], [top[0], 1, '🥇'], [top[2], 3, '🥉']].map(([p, place, medal]) => `
+            <div class="podium-place ${place === 1 ? 'first' : ''}">
+                <div class="podium-medal" aria-hidden="true">${medal}</div>
+                <div class="podium-name"><span class="sr-only">Place ${place}: </span>${esc(p.name)}</div>
+                <div class="podium-pts">${p.points || 0} pts</div>
+            </div>`).join('')}
+        </div>
+        <button class="btn btn-outline btn-block" style="margin-bottom:16px;" onclick="shareResults()">
+            ${icon('copy')} Copy results
+        </button>` : '';
     return `
+        ${podium}
         <div class="table-container card" style="padding:0;">
             <table class="table">
                 <thead><tr>
@@ -1359,7 +1464,7 @@ function renderHistoryTab() {
     if (!completed.length) {
         return `
         <div class="empty-state" style="padding:32px 20px;">
-            <div class="empty-state-icon">📜</div>
+            <div class="empty-icon">${icon('clock')}</div>
             <div class="empty-state-title">No results yet</div>
             <div class="empty-state-text">Finished matches show up here, newest first. You can edit a score from here.</div>
         </div>`;
@@ -1373,37 +1478,50 @@ function renderHistoryTab() {
             <div class="flex flex-between" style="align-items:center;margin-bottom:6px;gap:6px;">
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                     <span class="badge badge-muted">Round ${m.round}</span>
-                    ${m.courtName ? `<span class="badge badge-accent">📍 ${m.courtName}</span>` : ''}
+                    ${m.courtName ? `<span class="badge badge-accent">${m.courtName}</span>` : ''}
                     ${m.phase === 'plate' ? '<span class="badge badge-warning">Plate</span>' : ''}
                 </div>
                 <small class="text-muted">${timeTag}</small>
             </div>
             <div class="flex flex-between" style="align-items:center;gap:8px;">
-                <div style="font-size:14px;font-weight:600;flex:1;">
+                <div style="font-size:0.875rem;font-weight:600;flex:1;">
                     <span class="${m.winnerId === 'A' ? 'text-accent font-bold' : ''}">${teamHtml(m.teamA)}</span>
                     <span class="text-muted" style="margin:0 4px;">vs</span>
                     <span class="${m.winnerId === 'B' ? 'text-accent font-bold' : ''}">${teamHtml(m.teamB)}</span>
                 </div>
-                <div class="text-accent" style="font-size:16px;font-weight:800;white-space:nowrap;">
+                <div class="text-accent" style="font-size:1rem;font-weight:800;white-space:nowrap;">
                     ${m.scoreA} – ${m.scoreB}
                 </div>
             </div>
-            <div class="flex flex-between" style="align-items:center;font-size:12px;color:var(--text-muted);margin-top:4px;">
+            <div class="flex flex-between" style="align-items:center;font-size:0.75rem;color:var(--text-muted);margin-top:4px;">
                 <span>Winner: <strong class="text-success">${winnerName}</strong>${m.editedAt ? ' · edited' : ''}</span>
-                <button class="btn btn-ghost btn-sm" onclick="showRecordResult('${m.id}')">✏️ Edit</button>
+                <button class="btn btn-ghost btn-sm" onclick="showRecordResult('${m.id}')">${icon('edit')} Edit</button>
             </div>
         </div>`;
     }).join('');
 }
 
 /* ── 8.4 SETUP / PLAYERS PAGE ────────────────────────────── */
+let playersTab = 'list';
+
 function renderSetupPage() {
     const el = document.getElementById('setup-content');
     if (!el) return;
     const players = getPlayers();
     const needed  = Math.max(0, 4 - players.length);
 
-    el.innerHTML = `
+    const tabs = `
+        <div class="segmented" role="tablist" aria-label="Players views">
+            <button role="tab" aria-selected="${playersTab === 'list'}" onclick="playersTab='list'; renderSetupPage();">Players (${players.length})</button>
+            <button role="tab" aria-selected="${playersTab === 'stats'}" onclick="playersTab='stats'; renderSetupPage();">Stats</button>
+        </div>`;
+
+    if (playersTab === 'stats') {
+        el.innerHTML = tabs + renderStatsTab();
+        return;
+    }
+
+    el.innerHTML = tabs + `
         <form class="flex gap-sm" style="margin-bottom:8px;" onsubmit="event.preventDefault(); submitAddPlayer();">
             <label for="new-name-input" class="sr-only">Player name</label>
             <input type="text" id="new-name-input" class="input flex-1" placeholder="Add a player name"
@@ -1434,13 +1552,13 @@ function renderSetupPage() {
                 </div>
                 <div class="player-item-actions">
                     <button class="btn btn-icon btn-ghost" aria-label="Rename ${esc(p.name)}"
-                        onclick="editingPlayerId='${p.id}'; renderSetupPage();">✏️</button>
+                        onclick="editingPlayerId='${p.id}'; renderSetupPage();">${icon('edit')}</button>
                     <button class="btn btn-icon btn-ghost" aria-label="Delete ${esc(p.name)}"
-                        onclick="confirmDeletePlayer('${p.id}')">🗑</button>
+                        onclick="confirmDeletePlayer('${p.id}')">${icon('trash')}</button>
                 </div>
             </div>`).join('') :
             `<div class="empty-state" style="padding:28px 0;">
-                <div class="empty-state-icon">👥</div>
+                <div class="empty-icon">${icon('users')}</div>
                 <div class="empty-state-title">No players yet</div>
                 <div class="empty-state-text">Type a name above and press Enter. Players are saved on this device.</div>
             </div>`}
@@ -1455,6 +1573,217 @@ function renderSetupPage() {
 }
 
 let editingPlayerId = null;
+
+/* ── 8.5 PLAYER STATS ────────────────────────────────────── */
+
+/** Finished tournaments, plus the one in progress so its results count right away. */
+function getStatsTournaments() {
+    const list = getArchive();
+    if (T.id && T.status === 'active' && !list.some(t => t.id === T.id)) {
+        list.push(summarizeTournament(T));
+    }
+    return list;
+}
+
+/** Per-player totals across all tournaments, keyed by player id. */
+function computePlayerStats() {
+    const stats = new Map();
+    const get = (id, name) => {
+        if (!stats.has(id)) stats.set(id, {
+            id, name, tournaments: [], titles: 0, podiums: 0,
+            matches: 0, wins: 0, draws: 0, losses: 0, pointsFor: 0, pointsAgainst: 0,
+            partners: {}, opponents: {}, results: [],
+        });
+        return stats.get(id);
+    };
+
+    getStatsTournaments().forEach(t => {
+        t.players.forEach(p => {
+            const s     = get(p.id, p.name);
+            const place = t.ranking.indexOf(p.id) + 1;          // 0 while unfinished
+            s.tournaments.push({ name: t.name, date: t.date, finished: t.finished, place, of: t.players.length });
+            if (place === 1) s.titles++;
+            if (place >= 1 && place <= 3) s.podiums++;
+        });
+
+        t.matches.forEach(m => {
+            [['A', m.teamA, m.teamB, m.scoreA, m.scoreB],
+             ['B', m.teamB, m.teamA, m.scoreB, m.scoreA]].forEach(([side, team, opp, pf, pa]) => {
+                const res = m.winnerId === side ? 'W' : m.winnerId ? 'L' : 'D';
+                team.forEach(id => {
+                    const s = get(id, id);
+                    s.matches++;
+                    s.pointsFor     += pf;
+                    s.pointsAgainst += pa;
+                    if (res === 'W') s.wins++; else if (res === 'L') s.losses++; else s.draws++;
+                    s.results.push({ res, at: m.at });
+                    team.filter(x => x !== id).forEach(pid => {
+                        const r = s.partners[pid] ||= { played: 0, won: 0 };
+                        r.played++; if (res === 'W') r.won++;
+                    });
+                    opp.forEach(oid => {
+                        const r = s.opponents[oid] ||= { played: 0, won: 0, lost: 0 };
+                        r.played++; if (res === 'W') r.won++; if (res === 'L') r.lost++;
+                    });
+                });
+            });
+        });
+    });
+
+    stats.forEach(s => {
+        s.winRate = s.matches ? s.wins / s.matches : 0;
+        s.results.sort((a, b) => new Date(b.at || 0) - new Date(a.at || 0));
+        s.tournaments.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+        // Most wins together; ties go to the better win rate
+        s.bestPartner      = pickTop(s.partners,  r => r.won,  r => r.won / r.played);
+        // Most losses against; ties go to the worse record
+        s.toughestOpponent = pickTop(s.opponents, r => r.lost, r => r.lost / r.played);
+    });
+    return stats;
+}
+
+function pickTop(map, primary, secondary) {
+    let best = null;
+    for (const [id, r] of Object.entries(map)) {
+        if (primary(r) < 1) continue;
+        if (!best || primary(r) > primary(best.r)
+            || (primary(r) === primary(best.r) && secondary(r) > secondary(best.r))) best = { id, r };
+    }
+    return best;
+}
+
+/** Current name if the player is still in the list, else the name they played under. */
+function statName(stats, id) {
+    return getPlayers().find(p => p.id === id)?.name || stats.get(id)?.name || 'Former player';
+}
+
+const pct = x => `${Math.round(x * 100)}%`;
+const MIN_RANKED_MATCHES = 3;   // one lucky match should not top the table
+
+function renderStatsTab() {
+    const stats   = computePlayerStats();
+    const players = getPlayers();
+    const ranked  = players
+        .map(p => stats.get(p.id))
+        .filter(s => s && s.matches > 0)
+        .sort((a, b) => b.winRate - a.winRate || b.wins - a.wins
+            || (b.pointsFor - b.pointsAgainst) - (a.pointsFor - a.pointsAgainst));
+    const tourCount  = getStatsTournaments().length;
+    const matchCount = getStatsTournaments().reduce((n, t) => n + t.matches.length, 0);
+    const notPlayed  = players.length - ranked.length;
+    const main       = ranked.filter(s => s.matches >= MIN_RANKED_MATCHES);
+    const pending    = ranked.filter(s => s.matches <  MIN_RANKED_MATCHES);
+    const row = (s, rank) => `
+            <button class="leader-row" onclick="showPlayerStats('${s.id}')">
+                <span class="leader-rank">${rank}</span>
+                <span class="leader-main">
+                    <span class="leader-name">${esc(statName(stats, s.id))}${s.titles ? ` <span class="badge badge-gold">${s.titles}× winner</span>` : ''}</span>
+                    <span class="rate-bar" aria-hidden="true"><span style="width:${pct(s.winRate)}"></span></span>
+                    <span class="leader-meta">${s.wins}W ${s.draws ? `${s.draws}D ` : ''}${s.losses}L · ${s.matches} match${s.matches > 1 ? 'es' : ''}</span>
+                </span>
+                <span class="leader-rate">${pct(s.winRate)}<span class="sr-only"> win rate</span></span>
+                ${icon('chevron')}
+            </button>`;
+
+    if (!ranked.length) {
+        return `
+        <div class="empty-state">
+            <div class="empty-icon">${icon('trophy')}</div>
+            <div class="empty-state-title">No stats yet</div>
+            <div class="empty-state-text">Win rates, titles and best partners appear here once tournament matches are played.</div>
+            ${T.id && T.status === 'active'
+                ? `<button class="btn btn-primary btn-lg" onclick="navigateTo('standings')">${icon('trophy')} Go to the tournament</button>`
+                : `<button class="btn btn-primary btn-lg" onclick="showTournamentSetup()">${icon('plus')} New tournament</button>`}
+        </div>`;
+    }
+
+    return `
+        <div class="hint" style="margin:0 0 12px;">
+            From ${tourCount} tournament${tourCount > 1 ? 's' : ''} and ${matchCount} match${matchCount > 1 ? 'es' : ''}${T.status === 'active' ? ', including the one in progress' : ''}.
+            Tap a player for details.
+        </div>
+        ${main.length ? `
+        <div class="card" style="padding:4px 16px;">
+            ${main.map((s, i) => row(s, i + 1)).join('')}
+        </div>` : ''}
+        ${pending.length ? `
+        <div class="section-title" style="margin-top:20px;">Not ranked yet · fewer than ${MIN_RANKED_MATCHES} matches</div>
+        <div class="card" style="padding:4px 16px;">
+            ${pending.map(s => row(s, '–')).join('')}
+        </div>` : ''}
+        <div class="hint">Ranked by win rate, then wins, from ${MIN_RANKED_MATCHES} matches played. Consolation matches count too.${notPlayed ? ` ${notPlayed} player${notPlayed > 1 ? 's have' : ' has'} not played yet.` : ''}</div>
+        ${getArchive().length ? `
+        <div style="margin-top:24px;">
+            <button class="btn btn-ghost btn-sm btn-block text-danger" onclick="confirmClearStats()">Clear stats history</button>
+        </div>` : ''}`;
+}
+
+function showPlayerStats(id) {
+    const stats = computePlayerStats();
+    const s     = stats.get(id);
+    if (!s) return;
+    const name  = statName(stats, id);
+    const diff  = s.pointsFor - s.pointsAgainst;
+
+    prepareWizard(name,
+        `${s.tournaments.length} tournament${s.tournaments.length > 1 ? 's' : ''} · ${s.matches} match${s.matches !== 1 ? 'es' : ''}`,
+        'Close');
+
+    const tile = (value, label) => `
+        <div class="stat-tile"><div class="stat-tile-value">${value}</div><div class="stat-tile-label">${label}</div></div>`;
+    const duo = (label, entry, text, empty = 'Not enough matches yet') => `
+        <div class="duo">
+            <span class="text-muted">${label}</span>
+            <span style="text-align:right;">${entry
+                ? `<strong>${esc(statName(stats, entry.id))}</strong><br><small class="text-muted">${text(entry.r)}</small>`
+                : `<span class="text-muted">${empty}</span>`}</span>
+        </div>`;
+    const placeText = t => !t.finished ? 'In progress'
+        : t.place === 1 ? '🥇 Winner' : t.place === 2 ? '🥈 2nd' : t.place === 3 ? '🥉 3rd' : `${t.place}th of ${t.of}`;
+
+    document.getElementById('wizard-body').innerHTML = `
+        <div class="stat-grid">
+            ${tile(pct(s.winRate), 'Win rate')}
+            ${tile(`${s.wins}–${s.losses}${s.draws ? `–${s.draws}` : ''}`, s.draws ? 'W–L–D' : 'W–L')}
+            ${tile(s.titles, s.titles === 1 ? 'Title' : 'Titles')}
+            ${tile(s.matches ? (s.pointsFor / s.matches).toFixed(1) : '–', 'Pts / match')}
+            ${tile(`${diff > 0 ? '+' : ''}${diff}`, 'Point +/-')}
+            ${tile(s.podiums, 'Podiums')}
+        </div>
+
+        ${s.results.length ? `
+        <div class="section-title" style="margin-top:20px;">Last ${Math.min(5, s.results.length)} matches</div>
+        <div class="form-chips">
+            ${s.results.slice(0, 5).map(r => `<span class="form-chip ${r.res}" title="${r.res === 'W' ? 'Won' : r.res === 'L' ? 'Lost' : 'Draw'}">${r.res}</span>`).join('')}
+            <span class="sr-only">Most recent first</span>
+        </div>` : ''}
+
+        <div class="section-title" style="margin-top:20px;">Partners and opponents</div>
+        ${duo('Best partner', s.bestPartner, r => `${r.won} win${r.won > 1 ? 's' : ''} in ${r.played} together`, s.matches ? 'No wins yet' : undefined)}
+        ${duo('Toughest opponent', s.toughestOpponent, r => `lost ${r.lost} of ${r.played}`, s.matches && !s.losses ? 'Unbeaten so far' : undefined)}
+
+        <div class="section-title" style="margin-top:20px;">Tournaments</div>
+        ${s.tournaments.map(t => `
+        <div class="duo">
+            <span style="min-width:0;overflow-wrap:anywhere;">${esc(t.name)}<br>
+                <small class="text-muted">${t.date ? new Date(t.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}</small></span>
+            <span style="white-space:nowrap;font-weight:700;">${placeText(t)}</span>
+        </div>`).join('')}
+    `;
+    document.getElementById('wiz-next').onclick = () => closeDialog('wizard-overlay');
+    openDialog('wizard-overlay', document.getElementById('wiz-close'));
+}
+
+async function confirmClearStats() {
+    const ok = await showModal('Clear stats history?',
+        'Finished tournaments are removed from player stats on this device. Players and the tournament in progress are not changed.',
+        'Clear stats', true, true);
+    if (!ok) return;
+    localStorage.removeItem(LS.ARCHIVE);
+    if (T.id && T.status === 'finished') { T.excludeFromStats = true; saveTournament(); }
+    renderSetupPage();
+    showToast('Stats history cleared');
+}
 
 
 /* ============================================================
@@ -1489,63 +1818,144 @@ function showModal(title, message, confirmText = 'Confirm', isDanger = false, sh
         confirmBtn.textContent = confirmText;
         confirmBtn.className   = `btn ${isDanger ? 'btn-danger' : 'btn-primary'}`;
         cancelBtn.style.display = showCancel ? '' : 'none';
-        document.getElementById('modal-overlay').classList.add('visible');
+        openDialog('modal-overlay', document.getElementById(isDanger && showCancel ? 'modal-cancel-btn' : 'modal-confirm-btn'));
     });
 }
 
 function resolveModal(val) {
-    document.getElementById('modal-overlay').classList.remove('visible');
+    closeDialog('modal-overlay');
     if (_modalResolve) {
         _modalResolve(val);
         _modalResolve = null;
     }
 }
 
+/* ── 9.2b Dialog focus management ────────────────────────── */
+const dialogStack = [];   // [{ id, returnFocus }]
+
+function getFocusable(container) {
+    return [...container.querySelectorAll(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea, a[href], [tabindex]:not([tabindex="-1"])'
+    )].filter(el => el.offsetParent !== null || el.closest('.chip'));
+}
+
+/**
+ * Shows a dialog overlay, moves focus into it and keeps the page behind it
+ * out of reach (inert) until it closes.
+ */
+function openDialog(id, focusEl) {
+    const overlay = document.getElementById(id);
+    if (!overlay) return;
+    if (!dialogStack.some(d => d.id === id)) {
+        dialogStack.push({ id, returnFocus: document.activeElement });
+    }
+    overlay.classList.add('visible');
+    document.querySelector('.app').inert = true;
+    requestAnimationFrame(() => {
+        const modal  = overlay.querySelector('.modal');
+        const target = focusEl
+            || modal.querySelector('input:not([type="checkbox"]):not([disabled]), select, textarea')
+            || getFocusable(modal).at(-1);
+        target?.focus();
+    });
+}
+
+function closeDialog(id) {
+    const overlay = document.getElementById(id);
+    if (!overlay || !overlay.classList.contains('visible')) return;
+    overlay.classList.remove('visible');
+    const i = dialogStack.findIndex(d => d.id === id);
+    const entry = i >= 0 ? dialogStack.splice(i, 1)[0] : null;
+    if (!dialogStack.length) document.querySelector('.app').inert = false;
+    // Give focus back to what opened the dialog, if it is still on the page
+    if (entry?.returnFocus?.isConnected && !dialogStack.length) entry.returnFocus.focus();
+}
+
+function onDialogKeydown(e) {
+    const top = dialogStack.at(-1);
+    if (!top) return;
+    const overlay = document.getElementById(top.id);
+
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        if (top.id === 'modal-overlay') {
+            const cancelShown = document.getElementById('modal-cancel-btn').style.display !== 'none';
+            resolveModal(!cancelShown);
+        } else {
+            closeDialog(top.id);
+        }
+        return;
+    }
+
+    if (e.key === 'Tab') {
+        const items = getFocusable(overlay.querySelector('.modal'));
+        if (!items.length) return;
+        const first = items[0];
+        const last  = items[items.length - 1];
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        else if (!overlay.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+    }
+}
+
 /* ── 9.3 Quick Match Setup Wizard ────────────────────────── */
 function showMatchSetup() {
-    const overlay = document.getElementById('wizard-overlay');
-    document.getElementById('wiz-title').textContent  = 'Quick Match';
-    document.getElementById('wiz-step').textContent   = '⚡ Configure match settings';
-    document.getElementById('wiz-back').style.display = 'none';
-    document.getElementById('wiz-next').textContent   = '🎾 Start Match';
+    prepareWizard('Quick match', 'Name the pairs and pick the rules.', 'Start match');
+    const players = getPlayers();
 
     document.getElementById('wizard-body').innerHTML = `
         <div class="flex flex-col gap-md">
             <div class="form-group">
-                <label class="form-label">Team A Name</label>
-                <input type="text" id="ms-teamA" class="input" value="Team A" placeholder="Team A">
+                <label class="form-label" for="ms-teamA">Pair A</label>
+                <input type="text" id="ms-teamA" class="input" placeholder="e.g. Budi & Cici" maxlength="40"
+                    autocomplete="off" list="ms-player-names" enterkeyhint="next">
             </div>
             <div class="form-group">
-                <label class="form-label">Team B Name</label>
-                <input type="text" id="ms-teamB" class="input" value="Team B" placeholder="Team B">
+                <label class="form-label" for="ms-teamB">Pair B</label>
+                <input type="text" id="ms-teamB" class="input" placeholder="e.g. Dodi & Eka" maxlength="40"
+                    autocomplete="off" list="ms-player-names" enterkeyhint="next">
             </div>
+            ${players.length ? `
+            <datalist id="ms-player-names">
+                ${players.map(p => `<option value="${esc(p.name)}"></option>`).join('')}
+            </datalist>
+            <small class="text-muted" style="margin-top:-8px;">Saved players are suggested as you type.</small>` : ''}
             <div class="form-group">
-                <label class="form-label">First Server</label>
+                <label class="form-label" for="ms-server">Serves first</label>
                 <select id="ms-server" class="select">
-                    <option value="A">Team A</option>
-                    <option value="B">Team B</option>
+                    <option value="A">Pair A</option>
+                    <option value="B">Pair B</option>
                 </select>
             </div>
             <div class="form-group">
-                <label class="form-label">Deuce Rule (40-40)</label>
+                <label class="form-label" for="ms-deuce">At 40–40 (deuce)</label>
                 <select id="ms-deuce" class="select">
-                    <option value="golden" selected>👑 Golden Point</option>
-                    <option value="star">⭐ Star Point (FIP 2026)</option>
+                    <option value="golden" selected>Golden Point</option>
+                    <option value="star">Star Point (FIP 2026)</option>
                     <option value="advantage">Advantage</option>
                 </select>
-                <small class="text-muted" id="ms-deuce-help" style="margin-top:4px;"></small>
+                <small class="text-muted" id="ms-deuce-help"></small>
             </div>
-            <div class="card" style="display:flex;flex-direction:column;gap:12px;">
-                <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;">
-                    <input type="checkbox" id="ms-stb" checked style="margin-top:2px;flex-shrink:0;">
-                    <div>
-                        <div style="font-weight:700;">🔥 Super Tiebreak</div>
-                        <small class="text-muted">3rd set uses Super Tiebreak (first to 10)</small>
-                    </div>
-                </label>
-            </div>
+            <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;background:var(--bg-glass);border:1px solid var(--bg-glass-border);border-radius:var(--radius-md);padding:12px;">
+                <input type="checkbox" id="ms-stb" checked style="margin-top:3px;flex-shrink:0;width:18px;height:18px;">
+                <span>
+                    <span style="display:block;font-weight:700;">Super tiebreak</span>
+                    <small class="text-muted">At one set all, play a tiebreak to 10 instead of a 3rd set.</small>
+                </span>
+            </label>
         </div>
     `;
+
+    // "Serves first" follows the names as they are typed
+    const nameA = document.getElementById('ms-teamA');
+    const nameB = document.getElementById('ms-teamB');
+    const syncServer = () => {
+        const opts = document.getElementById('ms-server').options;
+        opts[0].textContent = nameA.value.trim() || 'Pair A';
+        opts[1].textContent = nameB.value.trim() || 'Pair B';
+    };
+    nameA.addEventListener('input', syncServer);
+    nameB.addEventListener('input', syncServer);
 
     const deuceHelp = {
         golden:    'At 40-40, one deciding point wins the game.',
@@ -1560,134 +1970,191 @@ function showMatchSetup() {
     showDeuceHelp();
 
     document.getElementById('wiz-next').onclick = async () => {
-        overlay.classList.remove('visible');
+        closeDialog('wizard-overlay');
         if (matchState.status === 'active') {
             const ok = await showModal('Replace the live match?',
                 `${matchState.config.teamA} vs ${matchState.config.teamB} is still in progress. It will be discarded and not saved to history.`,
                 'Start new match', true, true);
-            if (!ok) { overlay.classList.add('visible'); return; }
+            if (!ok) { openDialog('wizard-overlay'); return; }
         }
         startNewMatch({
-            teamA:         document.getElementById('ms-teamA').value.trim() || 'Team A',
-            teamB:         document.getElementById('ms-teamB').value.trim() || 'Team B',
+            teamA:         nameA.value.trim() || 'Pair A',
+            teamB:         nameB.value.trim() || 'Pair B',
             firstServer:   document.getElementById('ms-server').value,
             deuceMode:     document.getElementById('ms-deuce').value,
             superTiebreak: document.getElementById('ms-stb').checked,
         });
     };
-    overlay.classList.add('visible');
+    openDialog('wizard-overlay');
 }
 
 /* ── 9.4 Tournament Setup Wizard ─────────────────────────── */
 function showTournamentSetup() {
-    const overlay  = document.getElementById('wizard-overlay');
-    const players  = getPlayers();
+    const players = getPlayers();
 
-    document.getElementById('wiz-title').textContent  = 'New Tournament';
-    document.getElementById('wiz-step').textContent   = '🏆 Configure tournament';
-    document.getElementById('wiz-back').style.display = 'none';
-    document.getElementById('wiz-next').textContent   = '🚀 Start Tournament';
+    prepareWizard('New Tournament', 'Choose the format, courts and who is playing today.', 'Start tournament');
+
+    if (players.length < 4) {
+        // Not enough players: the main button takes the user where they can fix it
+        document.getElementById('wizard-body').innerHTML = `
+            <div class="empty-state" style="padding:16px 0;">
+                <div class="empty-icon">${icon('users')}</div>
+                <div class="empty-state-title">Add players first</div>
+                <div class="empty-state-text">A tournament needs at least 4 players. You have ${players.length}.</div>
+            </div>`;
+        document.getElementById('wiz-next').innerHTML = `${icon('users')} Add players`;
+        document.getElementById('wiz-next').onclick = () => {
+            closeDialog('wizard-overlay');
+            navigateTo('setup');
+            document.getElementById('new-name-input')?.focus();
+        };
+        openDialog('wizard-overlay');
+        return;
+    }
+
+    const formatHelp = {
+        americano: 'Partners change every round. Everyone plays with and against as many people as possible.',
+        mexicano:  'Round 1 is random; after that, players of a similar standing play together.',
+    };
 
     document.getElementById('wizard-body').innerHTML = `
         <div class="flex flex-col gap-md">
             <div class="form-group">
-                <label class="form-label">Tournament Name</label>
-                <input type="text" id="t-name" class="input" value="Padel Open" placeholder="Tournament name">
+                <label class="form-label" for="t-name">Tournament name</label>
+                <input type="text" id="t-name" class="input" value="Padel Open" maxlength="60" autocomplete="off">
             </div>
             <div class="form-group">
-                <label class="form-label">Format</label>
+                <label class="form-label" for="t-format">Format</label>
                 <select id="t-format" class="select">
-                    <option value="americano">Americano (rotate partners each round)</option>
-                    <option value="mexicano">Mexicano (pair by standing each round)</option>
+                    <option value="americano">Americano</option>
+                    <option value="mexicano">Mexicano</option>
                 </select>
+                <small class="text-muted" id="t-format-help"></small>
             </div>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
                 <div class="form-group">
-                    <label class="form-label">Courts</label>
-                    <input type="number" id="t-courts" class="input" min="1" max="10" value="2">
+                    <label class="form-label" for="t-courts">Courts</label>
+                    <input type="number" id="t-courts" class="input" min="1" max="10" value="2" inputmode="numeric">
                 </div>
                 <div class="form-group">
-                    <label class="form-label">Rounds</label>
-                    <input type="number" id="t-rounds" class="input" min="1" max="20" value="4">
+                    <label class="form-label" for="t-rounds">Rounds</label>
+                    <input type="number" id="t-rounds" class="input" min="1" max="20" value="4" inputmode="numeric">
                 </div>
             </div>
             <div class="form-group">
-                <label class="form-label">Points per Match</label>
+                <label class="form-label" for="t-pts">Points per match</label>
                 <select id="t-pts" class="select">
-                    <option value="16">16 pts</option>
-                    <option value="21" selected>21 pts (standard)</option>
-                    <option value="24">24 pts</option>
-                    <option value="32">32 pts</option>
+                    <option value="16">16 points</option>
+                    <option value="21" selected>21 points (standard)</option>
+                    <option value="24">24 points</option>
+                    <option value="32">32 points</option>
                 </select>
             </div>
-            <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;background:var(--bg-glass);border-radius:var(--radius-md);padding:12px;">
-                <input type="checkbox" id="t-plate" checked style="margin-top:2px;">
-                <div>
-                    <div style="font-weight:700;">🏅 Consolation Bracket</div>
-                    <small class="text-muted">Round 1 losers get a separate bracket</small>
-                </div>
+            <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;background:var(--bg-glass);border:1px solid var(--bg-glass-border);border-radius:var(--radius-md);padding:12px;">
+                <input type="checkbox" id="t-plate" checked style="margin-top:3px;width:18px;height:18px;">
+                <span>
+                    <span style="display:block;font-weight:700;">Consolation bracket</span>
+                    <small class="text-muted">Pairs that lose in round 1 play an extra bracket.</small>
+                </span>
             </label>
-            <div class="card">
-                <div style="font-size:13px;font-weight:600;margin-bottom:6px;">
-                    👥 Players (${players.length})
+
+            <div role="group" aria-labelledby="t-players-label">
+                <div class="flex flex-between" style="align-items:center;margin-bottom:8px;">
+                    <span class="form-label" id="t-players-label">Who is playing?</span>
+                    <span class="flex gap-xs">
+                        <button type="button" class="btn btn-ghost btn-sm" id="t-all">All</button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="t-none">None</button>
+                    </span>
                 </div>
-                ${players.length < 4
-                    ? `<span class="badge badge-warning">Need at least 4 — add in Players tab</span>`
-                    : `<div style="font-size:12px;color:var(--text-muted);line-height:1.7;">${players.map(p => esc(p.name)).join(' · ')}</div>`
-                }
+                <div class="chip-list" id="t-players">
+                    ${players.map(p => `
+                    <label class="chip">
+                        <input type="checkbox" value="${p.id}" checked>
+                        <span class="chip-check" aria-hidden="true">✓</span>${esc(p.name)}
+                    </label>`).join('')}
+                </div>
             </div>
+            <div class="card" id="t-summary" style="padding:12px 14px;font-size:0.875rem;" aria-live="polite"></div>
         </div>
     `;
 
-    if (players.length < 4) {
-        // Not enough players: the main button takes the user where they can fix it
-        document.getElementById('wiz-next').textContent = '👥 Add players';
-        document.getElementById('wiz-next').onclick = () => {
-            overlay.classList.remove('visible');
-            navigateTo('setup');
-            document.getElementById('new-name-input')?.focus();
-        };
-        overlay.classList.add('visible');
-        return;
-    }
+    const body       = document.getElementById('wizard-body');
+    const startBtn   = document.getElementById('wiz-next');
+    const formatSel  = document.getElementById('t-format');
+    const courtsIn   = document.getElementById('t-courts');
+    const chosenIds  = () => [...body.querySelectorAll('#t-players input:checked')].map(i => i.value);
 
-    document.getElementById('wiz-next').onclick = async () => {
-        overlay.classList.remove('visible');
+    const showFormatHelp = () => {
+        document.getElementById('t-format-help').textContent = formatHelp[formatSel.value];
+    };
+
+    // Tells the organiser how many play and rest each round before they start
+    const updateSummary = () => {
+        const n       = chosenIds().length;
+        const courts  = Math.max(1, parseInt(courtsIn.value, 10) || 1);
+        const matches = Math.min(Math.floor(n / 4), courts);
+        const playing = matches * 4;
+        const resting = n - playing;
+        const summary = document.getElementById('t-summary');
+        document.getElementById('t-players-label').textContent = `Who is playing? (${n} of ${players.length})`;
+
+        if (n < 4) {
+            summary.innerHTML = `<strong class="text-warning">Pick at least 4 players.</strong>`;
+            startBtn.disabled = true;
+            return;
+        }
+        startBtn.disabled = false;
+        summary.innerHTML = `
+            <strong>${n} players</strong> · ${playing} on court each round
+            ${resting ? `· <strong>${resting} resting</strong> (rest is shared fairly)` : '· nobody rests'}
+            ${courts > matches ? `<div class="text-muted" style="margin-top:4px;">Only ${matches} of ${courts} courts ${matches === 1 ? 'is' : 'are'} needed for ${n} players.</div>` : ''}`;
+    };
+
+    formatSel.addEventListener('change', showFormatHelp);
+    courtsIn.addEventListener('input', updateSummary);
+    body.querySelector('#t-players').addEventListener('change', updateSummary);
+    document.getElementById('t-all').onclick  = () => { body.querySelectorAll('#t-players input').forEach(i => { i.checked = true; });  updateSummary(); };
+    document.getElementById('t-none').onclick = () => { body.querySelectorAll('#t-players input').forEach(i => { i.checked = false; }); updateSummary(); };
+    showFormatHelp();
+    updateSummary();
+
+    startBtn.onclick = async () => {
+        const playerIds = chosenIds();
+        if (playerIds.length < 4) return;
+        closeDialog('wizard-overlay');
         if (T.status === 'active' && T.id) {
             const ok = await showModal('Replace the running tournament?',
                 `"${T.name}" is still in progress. Its matches and standings will be cleared.`,
                 'Start new tournament', true, true);
-            if (!ok) { overlay.classList.add('visible'); return; }
+            if (!ok) { openDialog('wizard-overlay'); return; }
         }
         tournamentTab = 'matches';
         createAndStartTournament({
             name:           document.getElementById('t-name').value.trim() || 'Padel Open',
-            format:         document.getElementById('t-format').value,
-            courtsCount:    parseInt(document.getElementById('t-courts').value) || 2,
-            roundsCount:    parseInt(document.getElementById('t-rounds').value) || 4,
-            pointsPerMatch: parseInt(document.getElementById('t-pts').value) || 21,
+            format:         formatSel.value,
+            courtsCount:    Math.min(10, Math.max(1, parseInt(courtsIn.value, 10) || 2)),
+            roundsCount:    Math.min(20, Math.max(1, parseInt(document.getElementById('t-rounds').value, 10) || 4)),
+            pointsPerMatch: parseInt(document.getElementById('t-pts').value, 10) || 21,
             plateBracket:   document.getElementById('t-plate').checked,
+            playerIds,
         });
     };
-    overlay.classList.add('visible');
+    openDialog('wizard-overlay');
 }
 
 /* ── 9.5 Record Match Score Wizard (Auto-balancing) ───────── */
 function showRecordResult(matchId) {
-    const m      = findMatch(matchId);
+    const m = findMatch(matchId);
     if (!m) return;
-    const target = T.config.pointsPerMatch;
-    const overlay = document.getElementById('wizard-overlay');
-
-    const isEdit = m.status === 'completed';
-    document.getElementById('wiz-title').textContent  = isEdit ? 'Edit Match Score' : 'Enter Match Score';
-    document.getElementById('wiz-step').textContent   = `${getTeamLabel(m.teamA)} vs ${getTeamLabel(m.teamB)}`;
-    document.getElementById('wiz-back').style.display = 'none';
-    document.getElementById('wiz-next').textContent   = isEdit ? '✅ Save Changes' : '✅ Save Result';
-
+    const target   = T.config.pointsPerMatch;
+    const isEdit   = m.status === 'completed';
     const courtObj = m.courtId ? T.courts.find(c => c.id === m.courtId) : null;
-    const defaultA = isEdit ? m.scoreA : Math.ceil(target / 2);
-    const defaultB = isEdit ? m.scoreB : target - defaultA;
+    const where    = [m.phase === 'plate' ? 'Consolation' : `Round ${m.round}`, courtObj?.name || m.courtName]
+        .filter(Boolean).join(' · ');
+
+    prepareWizard(isEdit ? 'Edit score' : 'Enter score',
+                  `${where} · ${target} points per match`,
+                  isEdit ? 'Save changes' : 'Save result');
 
     // Draws already made from this result stay as they are
     const laterDrawNote = !isEdit ? '' :
@@ -1697,126 +2164,110 @@ function showRecordResult(matchId) {
             ? 'Standings update now; the consolation bracket already made stays the same.'
         : '';
 
+    const row = (team, ids, value) => `
+        <div class="score-entry">
+            <label class="score-entry-name" for="sc-${team}">${teamHtml(ids)}</label>
+            <div class="score-entry-controls">
+                <button type="button" class="btn btn-outline btn-icon" id="btn-dec-${team}" aria-label="One point less for ${teamHtml(ids)}">−</button>
+                <input type="number" id="sc-${team}" class="input score-entry-input" min="0" max="${target}"
+                    inputmode="numeric" placeholder="–" value="${value}">
+                <button type="button" class="btn btn-outline btn-icon" id="btn-inc-${team}" aria-label="One point more for ${teamHtml(ids)}">+</button>
+            </div>
+        </div>`;
+
     document.getElementById('wizard-body').innerHTML = `
-        <div style="text-align:center;margin-bottom:16px;">
-            ${courtObj ? `<span class="badge badge-accent" style="margin-bottom:6px;">📍 ${courtObj.name}</span>` : ''}
-            <div style="font-size:15px;font-weight:700;margin-top:4px;">${teamHtml(m.teamA)}</div>
-            <div style="font-size:12px;color:var(--text-muted);margin:2px 0;">vs</div>
-            <div style="font-size:15px;font-weight:700;">${teamHtml(m.teamB)}</div>
-            <div style="font-size:13px;color:var(--accent);font-weight:700;margin-top:6px;">Target Total: ${target} pts</div>
-        </div>
-
-        <div class="flex gap-md" style="align-items:center;justify-content:center;">
-            <!-- Team A input -->
-            <div class="form-group flex-1" style="text-align:center;">
-                <label class="form-label" style="text-align:center;font-size:12px;margin-bottom:4px;">
-                    ${teamHtml(m.teamA)}
-                </label>
-                <div style="display:flex;align-items:center;gap:4px;">
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-dec-a" style="padding:10px 12px;font-size:18px;">−</button>
-                    <input type="number" id="sc-A" class="input" min="0" max="${target}"
-                        value="${defaultA}" style="font-size:28px;font-weight:800;text-align:center;padding:10px 4px;">
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-inc-a" style="padding:10px 12px;font-size:18px;">+</button>
-                </div>
-            </div>
-
-            <div style="font-size:24px;font-weight:900;color:var(--text-muted);padding-top:18px;">:</div>
-
-            <!-- Team B input -->
-            <div class="form-group flex-1" style="text-align:center;">
-                <label class="form-label" style="text-align:center;font-size:12px;margin-bottom:4px;">
-                    ${teamHtml(m.teamB)}
-                </label>
-                <div style="display:flex;align-items:center;gap:4px;">
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-dec-b" style="padding:10px 12px;font-size:18px;">−</button>
-                    <input type="number" id="sc-B" class="input" min="0" max="${target}"
-                        value="${defaultB}" style="font-size:28px;font-weight:800;text-align:center;padding:10px 4px;">
-                    <button type="button" class="btn btn-outline btn-sm" id="btn-inc-b" style="padding:10px 12px;font-size:18px;">+</button>
-                </div>
-            </div>
-        </div>
-
-        <div style="text-align:center;margin-top:12px;font-size:12px;color:var(--text-muted);">
-            💡 Total points will automatically balance to <strong>${target}</strong>
+        ${row('A', m.teamA, isEdit ? m.scoreA : '')}
+        ${row('B', m.teamB, isEdit ? m.scoreB : '')}
+        <div class="hint" style="text-align:center;">
+            Enter one pair's points; the other fills in to make ${target}.
         </div>
         ${laterDrawNote ? `
-        <div class="card" style="margin-top:12px;padding:10px 12px;font-size:12px;color:var(--text-muted);">
-            ℹ️ ${laterDrawNote}
+        <div class="card" style="margin-top:12px;padding:10px 12px;font-size:0.8125rem;color:var(--text-muted);">
+            ${laterDrawNote}
         </div>` : ''}
     `;
 
-    const inputA = document.getElementById('sc-A');
-    const inputB = document.getElementById('sc-B');
+    const inputA  = document.getElementById('sc-A');
+    const inputB  = document.getElementById('sc-B');
+    const saveBtn = document.getElementById('wiz-next');
 
-    function updateFromA(valA) {
-        let a = parseInt(valA, 10);
-        if (isNaN(a)) a = 0;
-        if (a > target) a = target;
-        if (a < 0) a = 0;
-        inputA.value = a;
-        inputB.value = target - a;
-    }
+    // Save stays off until a real score is entered, so no made-up result can be saved by accident
+    const isValid = () => inputA.value !== '' && inputB.value !== ''
+        && (parseInt(inputA.value, 10) + parseInt(inputB.value, 10)) === target;
+    const refresh = () => { saveBtn.disabled = !isValid(); };
 
-    function updateFromB(valB) {
-        let b = parseInt(valB, 10);
-        if (isNaN(b)) b = 0;
-        if (b > target) b = target;
-        if (b < 0) b = 0;
-        inputB.value = b;
-        inputA.value = target - b;
-    }
+    const setFrom = (src, dst, val) => {
+        let v = parseInt(val, 10);
+        if (isNaN(v)) v = 0;
+        v = Math.min(target, Math.max(0, v));
+        src.value = v;
+        dst.value = target - v;
+        refresh();
+    };
 
-    inputA.addEventListener('input', (e) => {
-        if (e.target.value === '') return;
-        updateFromA(e.target.value);
-    });
-    inputA.addEventListener('blur', (e) => {
-        if (e.target.value === '') updateFromA(0);
-    });
+    inputA.addEventListener('input', e => { if (e.target.value === '') { inputB.value = ''; refresh(); } else setFrom(inputA, inputB, e.target.value); });
+    inputB.addEventListener('input', e => { if (e.target.value === '') { inputA.value = ''; refresh(); } else setFrom(inputB, inputA, e.target.value); });
+    document.getElementById('btn-dec-A').onclick = () => setFrom(inputA, inputB, (parseInt(inputA.value, 10) || 0) - 1);
+    document.getElementById('btn-inc-A').onclick = () => setFrom(inputA, inputB, (parseInt(inputA.value, 10) || 0) + 1);
+    document.getElementById('btn-dec-B').onclick = () => setFrom(inputB, inputA, (parseInt(inputB.value, 10) || 0) - 1);
+    document.getElementById('btn-inc-B').onclick = () => setFrom(inputB, inputA, (parseInt(inputB.value, 10) || 0) + 1);
+    refresh();
 
-    inputB.addEventListener('input', (e) => {
-        if (e.target.value === '') return;
-        updateFromB(e.target.value);
-    });
-    inputB.addEventListener('blur', (e) => {
-        if (e.target.value === '') updateFromB(0);
-    });
-
-    // Stepper Buttons
-    document.getElementById('btn-dec-a')?.addEventListener('click', () => {
-        updateFromA((parseInt(inputA.value, 10) || 0) - 1);
-    });
-    document.getElementById('btn-inc-a')?.addEventListener('click', () => {
-        updateFromA((parseInt(inputA.value, 10) || 0) + 1);
-    });
-    document.getElementById('btn-dec-b')?.addEventListener('click', () => {
-        updateFromB((parseInt(inputB.value, 10) || 0) - 1);
-    });
-    document.getElementById('btn-inc-b')?.addEventListener('click', () => {
-        updateFromB((parseInt(inputB.value, 10) || 0) + 1);
-    });
-
-    document.getElementById('wiz-next').onclick = () => {
-        const sA = parseInt(inputA.value, 10) || 0;
-        const sB = parseInt(inputB.value, 10) || 0;
-        overlay.classList.remove('visible');
+    saveBtn.onclick = () => {
+        if (!isValid()) return;
+        const sA = parseInt(inputA.value, 10);
+        const sB = parseInt(inputB.value, 10);
+        closeDialog('wizard-overlay');
 
         if (isEdit) {
             editResult(matchId, sA, sB);
-            showToast('✏️ Score updated');
+            showToast('Score updated', 'success');
             renderTournamentPage();
             return;
         }
 
         // Toast first, so round/tournament messages from saving can replace it
-        showToast('✅ Score saved!');
+        showToast('Score saved', 'success');
         const isPlate = T.plateBracket.some(x => x.id === matchId);
         if (isPlate) completePlateMatch(matchId, sA, sB);
         else         recordResult(matchId, sA, sB);
 
         renderTournamentPage();
     };
-    overlay.classList.add('visible');
+    openDialog('wizard-overlay', inputA);
+}
+
+/** Shares the final standings (phone share sheet), or copies them as text. */
+async function shareResults() {
+    const lines = getTournamentStandings().map((p, i) =>
+        `${i + 1}. ${p.name} — ${p.points || 0} pts (W${p.wins || 0} L${p.losses || 0}, ${(p.pointDiff || 0) > 0 ? '+' : ''}${p.pointDiff || 0})`);
+    const text = `🏆 ${T.name} — final standings\n${lines.join('\n')}`;
+
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+        try { await navigator.share({ title: T.name, text }); return; }
+        catch (e) { if (e.name === 'AbortError') return; }
+    }
+    try {
+        await navigator.clipboard.writeText(text);
+        showToast('Results copied. Paste them in your group chat.', 'success', 2500);
+    } catch {
+        showToast('Could not copy. Take a screenshot of the standings instead.', 'warning', 3000);
+    }
+}
+
+/** Resets the shared wizard dialog for a new use. */
+function prepareWizard(title, step, nextLabel) {
+    document.getElementById('wiz-title').textContent  = title;
+    document.getElementById('wiz-step').textContent   = step;
+    document.getElementById('wiz-back').style.display = 'none';
+    const next = document.getElementById('wiz-next');
+    next.textContent = nextLabel;
+    next.disabled    = false;
+}
+
+/** Inline SVG icon from the sprite in index.html. */
+function icon(name) {
+    return `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 }
 
 /* ── 9.6 Confirmation Modals ─────────────────────────────── */
@@ -1849,7 +2300,7 @@ async function confirmFinishMatch() {
 }
 
 async function confirmClearLog() {
-    const ok = await showModal('Clear History?', 'All match records will be deleted.', 'Clear', true, true);
+    const ok = await showModal('Clear match history?', 'All saved quick-match results are deleted from this device.', 'Clear history', true, true);
     if (ok) {
         clearMatchLog();
         renderMatchPage();
@@ -1861,7 +2312,7 @@ async function confirmClearLog() {
 async function confirmDeletePlayer(id) {
     const name = getPlayers().find(p => p.id === id)?.name;
     if (!name) return;
-    const ok = await showModal(`Delete "${name}"?`, 'Remove this player from the list.', 'Delete', true, true);
+    const ok = await showModal(`Delete "${name}"?`, 'They are removed from your player list. Tournaments already running are not changed.', 'Delete player', true, true);
     if (ok) {
         deletePlayer(id);
         renderSetupPage();
@@ -1870,7 +2321,13 @@ async function confirmDeletePlayer(id) {
 }
 
 async function confirmDeleteTournament() {
-    const ok = await showModal('End Tournament?', 'This will clear all tournament data.', 'End It', true, true);
+    const finished = T.status === 'finished';
+    const ok = await showModal(
+        finished ? 'Clear this tournament?' : 'End and clear this tournament?',
+        finished
+            ? 'It is removed from the Tournament page. Its results stay in player stats.'
+            : 'Its matches and standings are deleted from this device, and they will not count in player stats. Copy the results first if you need them.',
+        finished ? 'Clear' : 'End and clear', true, true);
     if (ok) {
         localStorage.removeItem(LS.TOURNAMENT);
         T = createEmptyTournament();
@@ -1972,10 +2429,10 @@ function updateThemeButton() {
     const dark = document.documentElement.getAttribute('data-theme') !== 'light';
     const btn  = document.getElementById('theme-btn');
     if (btn) {
-        btn.textContent = dark ? '☀️' : '🌙';
+        btn.innerHTML = icon(dark ? 'sun' : 'moon');
         btn.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode');
     }
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0f172a' : '#eef1f5');
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#070b1a' : '#eef2fb');
 }
 
 
@@ -2012,13 +2469,14 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('modal-cancel-btn')?.addEventListener('click',  () => resolveModal(false));
 
     // Wizard actions
-    document.getElementById('wiz-close')?.addEventListener('click', () => {
-        document.getElementById('wizard-overlay').classList.remove('visible');
-    });
+    document.getElementById('wiz-close')?.addEventListener('click', () => closeDialog('wizard-overlay'));
 
     document.getElementById('wizard-overlay')?.addEventListener('click', e => {
-        if (e.target === e.currentTarget) e.currentTarget.classList.remove('visible');
+        if (e.target === e.currentTarget) closeDialog('wizard-overlay');
     });
+
+    // Keyboard: Esc closes the top dialog, Tab stays inside it
+    document.addEventListener('keydown', onDialogKeydown);
 
     // Load persisted state
     loadMatch();
